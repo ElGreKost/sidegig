@@ -14,6 +14,7 @@
 
 import 'package:flutter/material.dart';
 
+import 'dictation.dart';
 import 'questions.dart';
 
 /// The row that hands a question to the call instead of answering it.
@@ -32,6 +33,7 @@ class QuestionCards extends StatefulWidget {
     this.showAskOnCall = false,
     this.showTitle = true,
     this.compact = false,
+    this.dictate = true,
   });
 
   final QuestionSet questions;
@@ -58,6 +60,9 @@ class QuestionCards extends StatefulWidget {
 
   /// Tighter rows and a smaller heading, for the sheet on the call screen.
   final bool compact;
+
+  /// Shows the mic in the answer boxes (off during a live call, which owns the microphone).
+  final bool dictate;
 
   @override
   State<QuestionCards> createState() => _QuestionCardsState();
@@ -144,6 +149,7 @@ class _QuestionCardsState extends State<QuestionCards> {
             sessionUri: set.sessionUri,
             showAskOnCall: widget.showAskOnCall,
             compact: widget.compact,
+            dictate: widget.dictate,
             onAnswer: (a) => _answer(_items[_step], a),
             onConfirmInClaude: widget.onConfirmInClaude,
             onBack: _step > 0 ? () => _go(_step - 1) : null,
@@ -194,6 +200,7 @@ class _Step extends StatefulWidget {
     required this.sessionUri,
     required this.showAskOnCall,
     required this.compact,
+    required this.dictate,
     required this.onAnswer,
     required this.onConfirmInClaude,
     required this.onBack,
@@ -208,6 +215,7 @@ class _Step extends StatefulWidget {
   final Uri? sessionUri;
   final bool showAskOnCall;
   final bool compact;
+  final bool dictate;
   final Future<void> Function(String answer) onAnswer;
   final void Function(Uri link) onConfirmInClaude;
   final VoidCallback? onBack;
@@ -274,35 +282,25 @@ class _StepState extends State<_Step> {
             onTap: canAct ? () => _send(askOnCallAnswer) : null,
           ));
         }
+        // Your own answer, typed or spoken, when none of the options fits.
+        body.add(const SizedBox(height: 14));
+        body.add(_AnswerBox(
+          controller: _text,
+          hint: 'Or write your own',
+          enabled: canAct,
+          dictate: widget.dictate,
+          onSend: () => _send(_text.text),
+        ));
         if (item.defaultAnswer != null && !answered) body.add(_Hint('If you skip this: ${item.defaultAnswer}'));
       case QuestionKind.text:
         body.add(Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: TextField(
+          child: _AnswerBox(
             controller: _text,
+            hint: answered ? 'Type a new answer' : 'Type your answer',
             enabled: canAct,
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.send,
-            onSubmitted: _send,
-            style: theme.textTheme.bodyLarge,
-            decoration: InputDecoration(
-              hintText: answered ? 'Type a new answer' : 'Type your answer',
-              filled: true,
-              fillColor: cs.surfaceContainerHigh,
-              contentPadding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide(color: cs.primary)),
-              suffixIcon: Padding(
-                padding: const EdgeInsets.all(5),
-                child: IconButton.filled(
-                  tooltip: 'Send',
-                  onPressed: canAct ? () => _send(_text.text) : null,
-                  icon: const Icon(Icons.arrow_upward, size: 20),
-                ),
-              ),
-            ),
+            dictate: widget.dictate,
+            onSend: () => _send(_text.text),
           ),
         ));
         if (widget.showAskOnCall) {
@@ -572,6 +570,191 @@ class _Hint extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+    );
+  }
+}
+
+/// The answer box: a rounded field with the EL/EN toggle, a mic and a send arrow. The mic fills the
+/// box with what is said (partial words live, then final); the person can edit, then send. When speech
+/// recognition cannot run here the mic and toggle are hidden and one line says what to do instead.
+class _AnswerBox extends StatefulWidget {
+  const _AnswerBox({
+    required this.controller,
+    required this.hint,
+    required this.enabled,
+    required this.dictate,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final bool enabled;
+  final bool dictate;
+  final VoidCallback onSend;
+
+  @override
+  State<_AnswerBox> createState() => _AnswerBoxState();
+}
+
+class _AnswerBoxState extends State<_AnswerBox> {
+  String _base = '';
+  bool _gone = false;
+
+  Dictation get _d => Dictation.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _d.addListener(_changed);
+    if (widget.dictate) _d.check();
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    _d.removeListener(_changed);
+    if (_d.owner == this) _d.stop();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted && !_gone) setState(() {});
+  }
+
+  void _setText(String t) {
+    widget.controller.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+  }
+
+  Future<void> _mic() async {
+    if (_d.owner == this) {
+      await _d.stop();
+      return;
+    }
+    _base = widget.controller.text.trimRight();
+    await _d.start(this, (words, isFinal) {
+      if (!mounted) return;
+      final t = _base.isEmpty ? words : '$_base $words';
+      _setText(t);
+      if (isFinal) _base = t;
+    }, _changed);
+  }
+
+  void _send() {
+    if (_d.owner == this) _d.stop();
+    widget.onSend();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final listening = _d.owner == this;
+    final showMic = widget.dictate && _d.checked && _d.available;
+    final noMic = widget.dictate && _d.checked && !_d.available;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(28),
+            border: listening ? Border.all(color: cs.primary, width: 1.5) : null,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  enabled: widget.enabled,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  style: theme.textTheme.bodyLarge,
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    filled: false,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: listening ? 'Listening...' : widget.hint,
+                    hintStyle: theme.textTheme.bodyLarge?.copyWith(fontSize: 15, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ),
+              if (showMic) ...[
+                _LangToggle(lang: _d.lang, onPick: widget.enabled ? _d.setLang : null),
+                const SizedBox(width: 2),
+                IconButton(
+                  tooltip: listening ? 'Stop listening' : 'Talk to answer',
+                  onPressed: widget.enabled ? _mic : null,
+                  style: IconButton.styleFrom(
+                    backgroundColor: listening ? cs.primary : Colors.transparent,
+                    foregroundColor: listening ? cs.onPrimary : cs.onSurface,
+                  ),
+                  icon: Icon(listening ? Icons.mic : Icons.mic_none, size: 22),
+                ),
+              ],
+              IconButton.filled(
+                tooltip: 'Send',
+                onPressed: widget.enabled ? _send : null,
+                icon: const Icon(Icons.arrow_upward, size: 20),
+              ),
+            ],
+          ),
+        ),
+        if (noMic)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 6),
+            child: Text(
+              'Use the mic on your keyboard to talk instead.',
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A small EL | EN switch for the language that is listened for.
+class _LangToggle extends StatelessWidget {
+  const _LangToggle({required this.lang, required this.onPick});
+
+  final String lang;
+  final Future<void> Function(String lang)? onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    Widget cell(String code, String label) {
+      final on = lang == code;
+      return InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onPick == null ? null : () => onPick!(code),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          decoration: BoxDecoration(color: on ? cs.primary : Colors.transparent, borderRadius: BorderRadius.circular(14)),
+          child: Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: on ? cs.onPrimary : cs.onSurfaceVariant,
+              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Semantics(
+      label: 'Speech language',
+      child: Container(
+        decoration: BoxDecoration(border: Border.all(color: cs.outlineVariant), borderRadius: BorderRadius.circular(16)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [cell('el', 'EL'), cell('en', 'EN')]),
+      ),
     );
   }
 }

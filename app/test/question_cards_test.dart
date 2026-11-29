@@ -181,7 +181,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Three things before I go on.'), findsOneWidget);
       expect(find.textContaining('```questions'), findsNothing);
-      expect(find.text('Talk it through'), findsOneWidget);
+      expect(find.text('Or talk it through on a call'), findsOneWidget);
       expect(find.text('Which day?'), findsOneWidget);
       expect(find.text('Step 1/3'), findsOneWidget);
       expect(find.text('Not sure, ask me on a call'), findsOneWidget);
@@ -209,7 +209,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(theme: AppTheme.light(), home: Scaffold(body: ThreadView(board: fakeBoard(api), gigId: 'g1'))));
       await tester.pumpAndSettle();
       expect(find.textContaining('{oops'), findsOneWidget);
-      expect(find.text('Talk it through'), findsNothing);
+      expect(find.text('Or talk it through on a call'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

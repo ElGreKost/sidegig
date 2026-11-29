@@ -67,7 +67,13 @@ A gig whose text holds a fenced block marked `questions` shows as one question a
 a heading with "Step 1/4", option rows with a chevron and the session's pick tagged "my pick", a text
 question with one input and a send arrow, "Confirm in Claude" for anything that would post, send, pay or
 delete, and a last row "Not sure, ask me on a call"). A tap records the answer and slides to the next one;
-Back returns; after the last step a summary lists the answers with Change. The block is JSON:
+Back returns; after the last step a summary lists the answers with Change. Every answer box (a text question,
+and "Or write your own" under the options) has a mic and an EL/EN toggle: tap the mic, talk, the
+words appear in the box live, tap again, edit, send. This is the browser's Web Speech API on the web and
+Android's speech recognizer in the app (package `speech_to_text`, free, no account, no ElevenLabs, so the
+call limit does not apply). It needs a secure page (https or localhost) and microphone permission; where it
+cannot run the mic is hidden and the box says "Use the mic on your keyboard to talk instead." Greek is the
+default on a Greek device, English otherwise, and the choice is remembered. The block is JSON:
 
 ```
 {"title": "...", "call": true, "session_link": "https://...",

@@ -218,6 +218,7 @@ class _CallPageState extends State<CallPage> {
                   highlightTick: call.highlightTick,
                   showTitle: false,
                   compact: compact,
+                  dictate: !call.busy,
                   onAnswer: _answer,
                   onConfirmInClaude: _confirmInClaude,
                 );

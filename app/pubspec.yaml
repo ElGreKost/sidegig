@@ -43,6 +43,8 @@ dependencies:
   cupertino_icons: ^2.0.0
   # Opens "Confirm in Claude" in the browser from the Android app (the web build opens a tab itself).
   url_launcher: 6.3.3
+  speech_to_text: ^7.5.0
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:

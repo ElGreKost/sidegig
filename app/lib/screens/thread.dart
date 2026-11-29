@@ -335,22 +335,6 @@ class _ThreadViewState extends State<ThreadView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (voiceEnabled)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: open
-                      ? () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => CallPage(board: board, gigId: widget.gigId)),
-                          )
-                      : null,
-                  icon: const Icon(Icons.call),
-                  label: const Text('Talk it through'),
-                ),
-              ),
-            ),
           QuestionCards(
             questions: qs.questions,
             answers: _answersFor(qs),
@@ -359,6 +343,22 @@ class _ThreadViewState extends State<ThreadView> {
             onAnswer: (item, a) => _answerCard(t, item, a),
             onConfirmInClaude: (link) => openInNewTab(link.toString()),
           ),
+          if (voiceEnabled)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: open
+                      ? () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => CallPage(board: board, gigId: widget.gigId)),
+                          )
+                      : null,
+                  icon: const Icon(Icons.call_outlined, size: 18),
+                  label: const Text('Or talk it through on a call'),
+                ),
+              ),
+            ),
           if (open && mode == WriteMode.none)
             Text('Pick one of yours in Speak as to answer here.',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
