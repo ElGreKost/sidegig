@@ -50,18 +50,21 @@ class SplashPage extends StatelessWidget {
 }
 
 class NotConfiguredPage extends StatelessWidget {
-  const NotConfiguredPage({super.key, this.detail});
+  const NotConfiguredPage({super.key, this.title, this.detail});
 
+  final String? title;
   final String? detail;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return _Notice(children: [
-      Text('This build has no sign-in configured', style: theme.textTheme.titleLarge),
+      Text(title ?? 'This device is not on the list', style: theme.textTheme.titleLarge),
       const SizedBox(height: 10),
       Text(
-        detail ?? 'Build the app with the Firebase values listed in its README.',
+        detail ??
+            'This board opens only on the devices its operator listed, and this build has no other way '
+                'to sign in. Ask the operator to add this device.',
         style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
     ]);
@@ -92,11 +95,11 @@ class NoAccessPage extends StatelessWidget {
 }
 
 class ErrorPage extends StatelessWidget {
-  const ErrorPage({super.key, required this.message, required this.onRetry, required this.onSignOut});
+  const ErrorPage({super.key, required this.message, required this.onRetry, this.onSignOut});
 
   final String message;
   final VoidCallback onRetry;
-  final VoidCallback onSignOut;
+  final VoidCallback? onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -108,8 +111,10 @@ class ErrorPage extends StatelessWidget {
       const SizedBox(height: 24),
       Row(children: [
         FilledButton(onPressed: onRetry, child: const Text('Try again')),
-        const SizedBox(width: 12),
-        TextButton(onPressed: onSignOut, child: const Text('Sign out')),
+        if (onSignOut != null) ...[
+          const SizedBox(width: 12),
+          TextButton(onPressed: onSignOut, child: const Text('Sign out')),
+        ],
       ]),
     ]);
   }

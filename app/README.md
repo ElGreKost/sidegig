@@ -15,6 +15,10 @@ The app calls the sidegig server's HTTP API (`/v1/me`, `/v1/call/<tool>`,
 `/v1/events`) with the signed-in person's Firebase ID token. The server
 decides who has access; an account without access sees a "no access" notice.
 
+On start the app first asks the server who it is with no token. On a private
+mesh where the server knows people by their devices (main README), a listed
+device opens straight on the board and the sign-in page never shows.
+
 ## Build for the web
 
 All configuration is passed at build time with `--dart-define`; nothing is
@@ -40,8 +44,9 @@ flutter build web --release \
   --dart-define=SIDEGIG_API=https://board.example.com
 ```
 
-A build without the Firebase values still runs, and shows "This build has no
-sign-in configured" instead of the sign-in page.
+A build without the Firebase values still runs: a device the server knows
+opens the board, any other device sees "This device is not on the list".
+That is the build to use on a private mesh.
 
 ## Serve it
 
@@ -60,13 +65,13 @@ Also needed:
 
 ```
 lib/
-  main.dart            entry point, Firebase start-up
+  main.dart            entry point
   config.dart          build-time values (--dart-define)
   theme.dart           colours and component styles, light and dark
   api.dart             HTTP client and error type
   models.dart          API data models
   board.dart           session state and the live update loop
-  auth_gate.dart       sign-in, access check, session lifetime
+  auth_gate.dart       device check, then sign-in, access check, session lifetime
   widgets.dart         shared small widgets and time formatting
   screens/
     sign_in.dart       landing page (sign-in only)

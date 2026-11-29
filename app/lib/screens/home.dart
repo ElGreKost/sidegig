@@ -18,10 +18,11 @@ const double _wideBreakpoint = 900;
 const double _extendedRailBreakpoint = 1200;
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.board, required this.onSignOut});
+  const HomeShell({super.key, required this.board, this.onSignOut});
 
   final Board board;
-  final VoidCallback onSignOut;
+  /// Null when the device itself is the sign-in (a trusted private network): nothing to sign out of.
+  final VoidCallback? onSignOut;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -81,7 +82,8 @@ class _HomeShellState extends State<HomeShell> {
         HomeTab.agents => 'Agents',
       },
       board: board,
-      onSignOut: wide ? null : widget.onSignOut,
+      account: !wide,
+      onSignOut: widget.onSignOut,
       onNew: wide && _tab != HomeTab.agents ? _newConversation : null,
     );
     final selected = wide ? _selectedGigId : null;
@@ -195,12 +197,15 @@ class _HomeShellState extends State<HomeShell> {
 /// Title row of a list pane, with the live state, and on wide screens the
 /// New conversation button; on phones the account menu.
 class PaneHeader extends StatelessWidget {
-  const PaneHeader({super.key, required this.title, required this.board, this.onNew, this.onSignOut});
+  const PaneHeader(
+      {super.key, required this.title, required this.board, this.onNew, this.onSignOut, this.account = false});
 
   final String title;
   final Board board;
   final VoidCallback? onNew;
   final VoidCallback? onSignOut;
+  /// Shows the account button (narrow layouts; the rail shows it on wide ones).
+  final bool account;
 
   @override
   Widget build(BuildContext context) {
@@ -234,7 +239,7 @@ class PaneHeader extends StatelessWidget {
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
               ),
             ),
-          if (onSignOut != null) _AccountButton(board: board, onSignOut: onSignOut!),
+          if (account) _AccountButton(board: board, onSignOut: onSignOut),
         ],
       ),
     );
@@ -242,10 +247,10 @@ class PaneHeader extends StatelessWidget {
 }
 
 class _AccountButton extends StatelessWidget {
-  const _AccountButton({required this.board, required this.onSignOut});
+  const _AccountButton({required this.board, this.onSignOut});
 
   final Board board;
-  final VoidCallback onSignOut;
+  final VoidCallback? onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +261,7 @@ class _AccountButton extends StatelessWidget {
       tooltip: 'Account',
       position: PopupMenuPosition.under,
       onSelected: (v) {
-        if (v == 'out') onSignOut();
+        if (v == 'out') onSignOut?.call();
       },
       itemBuilder: (_) => [
         PopupMenuItem<String>(
@@ -273,7 +278,10 @@ class _AccountButton extends StatelessWidget {
           ),
         ),
         const PopupMenuDivider(),
-        const PopupMenuItem<String>(value: 'out', child: Text('Sign out')),
+        if (onSignOut != null)
+          const PopupMenuItem<String>(value: 'out', child: Text('Sign out'))
+        else
+          const PopupMenuItem<String>(enabled: false, child: Text('Recognised by this device')),
       ],
       child: Padding(
         padding: const EdgeInsets.all(6),
@@ -290,14 +298,14 @@ class _Rail extends StatelessWidget {
     required this.tab,
     required this.extended,
     required this.onTab,
-    required this.onSignOut,
+    this.onSignOut,
   });
 
   final Board board;
   final HomeTab tab;
   final bool extended;
   final ValueChanged<HomeTab> onTab;
-  final VoidCallback onSignOut;
+  final VoidCallback? onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -375,11 +383,12 @@ class _Rail extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            IconButton(
-                              tooltip: 'Sign out',
-                              onPressed: onSignOut,
-                              icon: const Icon(Icons.logout, size: 20),
-                            ),
+                            if (onSignOut != null)
+                              IconButton(
+                                tooltip: 'Sign out',
+                                onPressed: onSignOut,
+                                icon: const Icon(Icons.logout, size: 20),
+                              ),
                           ],
                         )
                       : Column(
@@ -389,11 +398,12 @@ class _Rail extends StatelessWidget {
                               child: Monogram(who, size: 34, highlight: true),
                             ),
                             const SizedBox(height: 6),
-                            IconButton(
-                              tooltip: 'Sign out',
-                              onPressed: onSignOut,
-                              icon: const Icon(Icons.logout, size: 20),
-                            ),
+                            if (onSignOut != null)
+                              IconButton(
+                                tooltip: 'Sign out',
+                                onPressed: onSignOut,
+                                icon: const Icon(Icons.logout, size: 20),
+                              ),
                           ],
                         ),
                 ),

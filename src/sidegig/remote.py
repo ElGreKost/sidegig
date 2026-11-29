@@ -515,6 +515,7 @@ ADMIN_TOKEN_PATHS = ("/v1/me", "/v1/team/tokens", "/v1/team/tokens/revoke")
 
 
 PERSON_PATHS = ("/v1/me", "/v1/events")
+FORWARD_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "cf-connecting-ip")
 
 
 def _api_path(path: str) -> bool:
@@ -595,6 +596,9 @@ class Gate:
         person, why = self.people.verify(bearer)
         if person is None:
             return None, 401, why
+        return self._as_person(person, path, headers)
+
+    def _as_person(self, person, path: str, headers: Dict[str, str]) -> Tuple[Optional[Principal], int, str]:
         if path not in PERSON_PATHS and not path.startswith("/v1/call/"):
             return None, 403, "people use the board API (/v1/me, /v1/call, /v1/events) only"
         want = (headers.get("x-sidegig-as") or "").strip().lower() or person.agent
@@ -641,7 +645,15 @@ class Gate:
         auth = headers.get("authorization", "")
         bearer = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         refused, why = 401, "missing, unknown, expired or revoked token"
-        if (self.people is not None and not bearer.startswith((PREFIX, ADMIN_PREFIX))
+        device = (self.people.by_device(str(row["ip"])) if self.people is not None and not bearer
+                  and not any(h in headers for h in FORWARD_HEADERS) else None)
+        if device is not None:
+            # A listed device on a private mesh, straight to the server: the address is the sign-in.
+            principal, status_code, reason = self._as_person(device, path, headers)
+            if principal is None:
+                row["agent"] = "person"
+                return await self._reply(scope, receive, send, status_code, reason, row)
+        elif (self.people is not None and not bearer.startswith((PREFIX, ADMIN_PREFIX))
                 and not path.startswith("/v1/admin") and self.people.looks_like_id_token(bearer)):
             principal, status_code, reason = self._person(path, bearer, headers)
             if principal is None:
@@ -1045,14 +1057,42 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
     return gate
 
 
-def serve(state, *, board=None, host: str = "127.0.0.1", port: int = 8765, forwarded_allow_ips: str = "127.0.0.1",
+def serve(state, *, board=None, host="127.0.0.1", port: int = 8765, forwarded_allow_ips: str = "127.0.0.1",
           **kw: Any) -> None:
     """Run behind a TLS proxy (traefik, caddy, nginx). Binds to localhost by default: never expose it
-    without TLS. forwarded_allow_ips: the proxy addresses whose X-Forwarded-For is trusted."""
+    without TLS. host: one address or a list (for example loopback and a private mesh address, so
+    people's devices on the mesh reach it directly). forwarded_allow_ips: the proxy addresses whose
+    X-Forwarded-For is trusted."""
+    import socket
+    import sys
     import uvicorn
+    hosts = [host] if isinstance(host, str) else list(host)
     app = build_remote_app(state, board=board, **kw)
     n = len(app.hub.teams.ids())
-    _log(f"{n} team(s) in {Path(state).resolve()} on http://{host}:{port} (MCP at /mcp, events at /v1/events"
+    where = ", ".join(f"http://{h}:{port}" for h in hosts)
+    _log(f"{n} team(s) in {Path(state).resolve()} on {where} (MCP at /mcp, events at /v1/events"
          f"{', server admin API on' if kw.get('admin_hash') else ''})")
-    uvicorn.run(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips=forwarded_allow_ips,
-                log_level="warning", server_header=False)
+    config = uvicorn.Config(app, host=hosts[0], port=port, proxy_headers=True,
+                            forwarded_allow_ips=forwarded_allow_ips, log_level="warning", server_header=False)
+    if len(hosts) == 1:
+        uvicorn.Server(config).run()
+        return
+    socks = []
+    for h in hosts:
+        family = socket.AF_INET6 if ":" in h else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform.startswith("linux"):
+            # Bind even when the address is not up yet (a mesh interface that comes up after the
+            # server), so loopback keeps working and the mesh address starts answering once it exists.
+            try:
+                if family == socket.AF_INET:
+                    sock.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)
+                else:
+                    sock.setsockopt(socket.IPPROTO_IPV6, getattr(socket, "IPV6_FREEBIND", 78), 1)
+            except OSError:
+                pass
+        sock.bind((h, port))
+        sock.set_inheritable(True)
+        socks.append(sock)
+    uvicorn.Server(config).run(sockets=socks)

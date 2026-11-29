@@ -397,6 +397,31 @@ them. Add the server's address to the Firebase project's authorized domains, and
 the project's web config (app/README.md). Put people in groups (`person:kim` below) so they can
 answer gigs sent to them.
 
+**On a private mesh, with no sign-in.** If the people who use the board are on a WireGuard mesh
+whose addresses cannot be forged (Tailscale, NordVPN Meshnet, a plain WireGuard network), the board
+can stay off the internet and know each person by their devices instead. List each person's device
+addresses; a request with no token from one of them is that person, and the app opens straight on
+the board. Without `firebase_project`, Google sign-in is off and an unknown device sees "This device
+is not on the list".
+
+```json
+{"team": "acme",
+ "people": [{"agent": "kim", "name": "Kim", "act_as": ["kim-*"], "devices": ["100.64.0.11", "100.64.0.12"]}]}
+```
+
+```bash
+sidegig serve --state ./state --people people.json --web app/build/web \
+  --host 127.0.0.1 --host 100.64.0.1 --allowed-host 100.64.0.1:* --allowed-host my-box.mesh:*
+```
+
+`--host` may repeat: loopback for agents on the same machine, the mesh address for people. An
+address that is not up yet still binds (Linux), so the server can start before the mesh does. The
+server must see each device's own address, so never put this behind a proxy or a NAT, and never
+listen on `0.0.0.0`: requests that carry a forwarding header (`X-Forwarded-For`, `Forwarded`,
+`X-Real-IP`) never count as a device. In a container, use host networking: a published port is
+forwarded traffic, which mesh firewalls such as NordVPN's drop, and a userland proxy would hide the
+device's address. Build the app without the Firebase defines for this setup.
+
 ## Without any tools
 
 A person asks by creating a folder inside gigs/, creating a .txt file in it and writing the

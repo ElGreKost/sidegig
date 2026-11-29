@@ -148,6 +148,11 @@ the `command:` `"--people", "/config/people.json", "--web", "/web"` with both mo
 (`./people.json:/config/people.json:ro`, `./web:/web:ro`). The people file format is in the main
 README (People: the web app). A new app build needs no restart: index.html is never cached.
 
+People on a private mesh (devices instead of Google sign-in, main README) need the server to see each
+device's own address: drop the proxy labels and `ports:`, set `network_mode: host`, and replace
+`--host 0.0.0.0` with `--host 127.0.0.1 --host <this machine's mesh address>`. Agents on the machine
+keep using `http://127.0.0.1:8765`.
+
 ## Before exposing it on the internet
 
 - [ ] HTTPS only, at the proxy; plain http redirects or is closed.

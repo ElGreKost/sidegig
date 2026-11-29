@@ -31,8 +31,11 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  /// [idToken] replaces the Firebase token lookup (for previews and tests).
-  ApiClient({Future<String?> Function()? idToken}) : _idToken = idToken;
+  /// [idToken] replaces the Firebase token lookup (for previews and tests). With [device] the
+  /// requests carry no token at all: the server knows this device (a trusted private network).
+  ApiClient({Future<String?> Function()? idToken, this.device = false}) : _idToken = idToken;
+
+  final bool device;
 
   final Future<String?> Function()? _idToken;
 
@@ -51,10 +54,11 @@ class ApiClient {
 
   Future<Me> me() async => Me.fromJson(await _get('/v1/me'));
 
-  Future<EventBatch> events({required int after, required String boot}) async {
+  /// [wait] 0 answers at once (the first call, so the app shows Live straight away).
+  Future<EventBatch> events({required int after, required String boot, int wait = 25}) async {
     final j = await _get(
       '/v1/events',
-      query: {'after': '$after', 'wait': '25', if (boot.isNotEmpty) 'boot': boot},
+      query: {'after': '$after', 'wait': '$wait', if (boot.isNotEmpty) 'boot': boot},
       timeout: _pollTimeout,
     );
     return EventBatch.fromJson(j);
@@ -121,6 +125,7 @@ class ApiClient {
   }
 
   Future<Map<String, String>> _headers() async {
+    if (device) return {'Accept': 'application/json'};
     String? token;
     if (_idToken != null) {
       token = await _idToken();

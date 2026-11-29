@@ -142,7 +142,7 @@ def test_people_file_is_checked(tmp_path):
     assert auth.by_agent("ann").team == "acme" and auth.by_agent("ann").may_speak_as("ann-dev")
     assert auth.by_agent("ann").may_speak_as("ann")
     assert not auth.by_agent("ann").may_speak_as("bob-dev")
-    for bad in ({"firebase_project": "", "people": []},
+    for bad in ({"firebase_project": "Not A Project!", "people": []},
                 {"firebase_project": PROJECT, "team": "acme", "people": [{"email": "x", "agent": "ann"}]},
                 {"firebase_project": PROJECT, "team": "acme",
                  "people": [{"email": "a@example.com", "agent": "ann"}, {"email": "b@example.com", "agent": "ann"}]}):
@@ -229,3 +229,42 @@ def test_parse_thread_handles_every_block_kind():
     assert msgs[0]["text"] == "First line\n\nsecond paragraph"
     assert msgs[2]["text"].startswith("----- not a header") and msgs[2]["text"].endswith("ok")
     assert P.parse_thread("plain text with no header")[0]["text"] == "plain text with no header"
+
+
+def test_listed_devices_on_a_private_mesh_need_no_sign_in(setup):
+    auth = PeopleAuth("", [Person("", "kim", "Kim", "acme", ["kim-*"], ["100.64.1.2", "100.64.1.8/31"]),
+                           Person("lee@example.com", "lee", "Lee", "acme")])
+    assert auth.by_device("100.64.1.9").agent == "kim" and auth.by_device("100.64.1.3") is None
+    assert auth.verify(id_token("lee@example.com"))[0] is None              # no project: Google sign-in is off
+    app = build_remote_app(setup["state"], poll_s=0.05, people=auth)
+
+    async def scenario():
+        async def get(client_ip, path="/v1/me", headers=None, method="GET", **kw):
+            transport = httpx.ASGITransport(app=app, client=(client_ip, 4321))
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+                return await c.request(method, path, headers=headers or {}, **kw)
+
+        r = await get("100.64.1.2")
+        assert r.status_code == 200 and r.json()["agent"] == "kim" and r.json()["can_act_as"][0] == "kim"
+        assert (await get("100.64.1.3")).status_code == 401                  # a device nobody listed
+        for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP"):               # never through a proxy
+            assert (await get("100.64.1.2", headers={h: "100.64.1.2"})).status_code == 401, h
+        assert (await get("100.64.1.2", "/mcp", method="POST", json={})).status_code == 403
+        r = await get("100.64.1.2", "/v1/call/gig_list", method="POST", json={}, headers={"X-Sidegig-As": "lee-dev"})
+        assert r.status_code == 403                                           # only kim's own agents
+        r = await get("100.64.1.2", "/v1/me", headers={"Authorization": f"Bearer {setup['tokens']['bot']}"})
+        assert r.json()["agent"] == "bot"                                     # a token still decides
+
+    async def main():
+        async with app.lifespan():
+            await scenario()
+    asyncio.run(main())
+
+
+def test_devices_are_checked():
+    with pytest.raises(ValueError):
+        PeopleAuth("", [Person("", "kim", "Kim", "acme")])                     # neither email nor devices
+    with pytest.raises(ValueError):
+        PeopleAuth("", [Person("", "kim", "Kim", "acme", devices=["100.64.0.0/10"])])   # a whole network
+    with pytest.raises(ValueError):
+        PeopleAuth("", [Person("", "kim", "Kim", "acme", devices=["not-an-ip"])])

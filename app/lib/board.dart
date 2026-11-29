@@ -121,9 +121,11 @@ class Board extends ChangeNotifier {
 
   Future<void> _loop() async {
     var backoff = 2;
+    var first = true;
     while (_running && !_disposed) {
       try {
-        final batch = await api.events(after: _next, boot: _boot);
+        final batch = await api.events(after: _next, boot: _boot, wait: first ? 0 : 25);
+        first = false;
         if (!_running || _disposed) return;
         backoff = 2;
         _setLive(LiveState.live);

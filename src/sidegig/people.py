@@ -17,8 +17,17 @@ The people file (JSON, kept with the server's deploy values, never in a public r
      "people": [{"email": "kim@example.com", "agent": "kim", "name": "Kim", "act_as": ["kim-*"]}]}
 
 Only Google sign-in (sign_in_provider google.com) with a verified email is accepted.
+
+On a private network whose addresses cannot be forged (a WireGuard mesh such as Tailscale or NordVPN
+Meshnet, where each device's address is tied to its key), a person can instead be known by their
+devices: `"devices": ["100.64.1.2", "100.64.1.3/32"]`. A request with no token from one of those
+addresses is that person, so the app opens with no sign-in. Only requests that reached the server
+directly count (anything with a forwarding header is refused this way), so publish the port on the
+mesh address only, never behind a proxy. firebase_project is then optional: without it Google
+sign-in is off.
 """
 import base64
+import ipaddress
 import json
 import re
 import threading
@@ -43,6 +52,7 @@ class Person:
     name: str
     team: str
     act_as: List[str] = field(default_factory=list)
+    devices: List[str] = field(default_factory=list)
 
     def may_speak_as(self, agent_id: str) -> bool:
         if agent_id == self.agent:
@@ -76,17 +86,35 @@ class PeopleAuth:
     def __init__(self, project: str, people: Iterable[Person],
                  fetch: Callable[[], Tuple[Dict[str, str], float]] = _fetch_certs,
                  clock: Callable[[], float] = time.time):
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{3,62}", project or ""):
+        if project and not re.fullmatch(r"[a-z0-9][a-z0-9-]{3,62}", project):
             raise ValueError("firebase_project must be a Firebase project id")
-        self.project = project
-        self.people: Dict[str, Person] = {}
+        self.project = project or ""
+        self.people: Dict[str, Person] = {}            # by email (Google sign-in)
+        self.everyone: List[Person] = []
+        self.networks: List[Tuple[Any, Person]] = []   # (device address or range, person)
         for p in people:
             email = (p.email or "").strip().lower()
-            if "@" not in email or not P.valid_agent_id(p.agent) or not p.team:
-                raise ValueError(f"bad person entry for {p.email!r}: needs email, agent id and team")
-            if any(q.agent == p.agent for q in self.people.values()):
+            if (email and "@" not in email) or not P.valid_agent_id(p.agent) or not p.team:
+                raise ValueError(f"bad person entry for {p.email or p.agent!r}: needs an agent id, a team and "
+                                 "an email or devices")
+            if not email and not p.devices:
+                raise ValueError(f"{p.agent}: give an email (Google sign-in) or devices")
+            if any(q.agent == p.agent for q in self.everyone):
                 raise ValueError(f"two people share the agent id {p.agent}")
-            self.people[email] = Person(email, p.agent, p.name or p.agent, p.team, list(p.act_as or []))
+            if email and email in self.people:
+                raise ValueError(f"two people share the email {email}")
+            person = Person(email, p.agent, p.name or p.agent, p.team, list(p.act_as or []), list(p.devices or []))
+            for d in person.devices:
+                try:
+                    net = ipaddress.ip_network(d.strip(), strict=True)
+                except ValueError:
+                    raise ValueError(f"{p.agent}: {d!r} is not an address or a range") from None
+                if net.num_addresses > 256:
+                    raise ValueError(f"{p.agent}: {d} is too wide; list devices, not networks")
+                self.networks.append((net, person))
+            self.everyone.append(person)
+            if email:
+                self.people[email] = person
         self._fetch, self._clock = fetch, clock
         self._certs: Dict[str, str] = {}
         self._certs_until = 0.0
@@ -100,7 +128,8 @@ class PeopleAuth:
         if not isinstance(rows, list):
             raise ValueError("people must be a list")
         people = [Person(str(r.get("email", "")), str(r.get("agent", "")), str(r.get("name", "")),
-                         str(r.get("team") or team), [str(x) for x in (r.get("act_as") or [])]) for r in rows]
+                         str(r.get("team") or team), [str(x) for x in (r.get("act_as") or [])],
+                         [str(x) for x in (r.get("devices") or [])]) for r in rows]
         return cls(str(data.get("firebase_project") or ""), people, **kw)
 
     @staticmethod
@@ -121,10 +150,20 @@ class PeopleAuth:
         return load_pem_x509_certificate(pem.encode()).public_key() if pem else None
 
     def by_agent(self, agent_id: str) -> Optional[Person]:
-        return next((p for p in self.people.values() if p.agent == agent_id), None)
+        return next((p for p in self.everyone if p.agent == agent_id), None)
+
+    def by_device(self, address: str) -> Optional[Person]:
+        """The person whose listed device has this address (the direct peer of the connection)."""
+        try:
+            ip = ipaddress.ip_address((address or "").strip())
+        except ValueError:
+            return None
+        return next((p for net, p in self.networks if ip.version == net.version and ip in net), None)
 
     def verify(self, token: str) -> Tuple[Optional[Person], str]:
         """(the person this Firebase ID token belongs to, "") or (None, why it was refused)."""
+        if not self.project:
+            return self._refuse("Google sign-in is not set up on this server")
         try:
             import jwt
             head = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "==").decode("utf-8"))
