@@ -15,7 +15,14 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../board.dart';
+import '../gig_writer.dart';
+import '../call/call_page.dart';
+import '../call/eleven_session.dart' show voiceEnabled;
+import '../call/platform.dart' show openInNewTab;
 import '../models.dart';
+import '../question_cards.dart';
+import '../questions.dart';
+import '../thread_questions.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -33,8 +40,6 @@ class ThreadPage extends StatelessWidget {
         ),
       );
 }
-
-enum _WriteMode { asker, answerer, none }
 
 /// Messages from one sender less than this far apart share one header.
 const _groupGap = Duration(minutes: 5);
@@ -63,6 +68,7 @@ class _ThreadViewState extends State<ThreadView> {
   late int _seenRevision;
   late String _speaker;
   bool _speakerPicked = false; // the person chose in Speak as: never override it
+  final Map<String, RecordedAnswer> _pendingAnswers = {}; // sent from a card, not in the thread yet
 
   Board get board => widget.board;
 
@@ -126,10 +132,10 @@ class _ThreadViewState extends State<ThreadView> {
       setState(() {
         _thread = t;
         _error = null;
-        if (!_speakerPicked && _modeFor(t) == _WriteMode.none) {
+        if (!_speakerPicked && _modeFor(t) == WriteMode.none) {
           // One of the person's own agents asked or was asked: speak as that one.
           _speaker = board.me.canActAs.firstWhere(
-              (id) => _modeFor(t, id) != _WriteMode.none,
+              (id) => _modeFor(t, id) != WriteMode.none,
               orElse: () => _speaker);
         }
       });
@@ -150,18 +156,7 @@ class _ThreadViewState extends State<ThreadView> {
     }
   }
 
-  _WriteMode _modeFor(GigThread t, [String? as]) {
-    final meta = t.meta;
-    final who = as ?? _speaker;
-    if (who == meta.asker) return _WriteMode.asker;
-    if (who == meta.toAgent ||
-        who == t.lastAnswerer ||
-        who == meta.claimedBy ||
-        board.membersOf(meta.toAgent).contains(who)) {
-      return _WriteMode.answerer;
-    }
-    return _WriteMode.none;
-  }
+  WriteMode _modeFor(GigThread t, [String? as]) => writeModeFor(board, t, as ?? _speaker);
 
   String? get _actAs => _speaker == board.me.agent ? null : _speaker;
 
@@ -170,10 +165,10 @@ class _ThreadViewState extends State<ThreadView> {
     final text = _text.text.trim();
     if (t == null || text.isEmpty || _sending) return;
     final mode = _modeFor(t);
-    if (mode == _WriteMode.none) return;
+    if (mode == WriteMode.none) return;
     setState(() => _sending = true);
     try {
-      if (mode == _WriteMode.asker) {
+      if (mode == WriteMode.asker) {
         await board.api.gigFollowup(widget.gigId, text, actAs: _actAs);
       } else {
         await board.api.gigSay(widget.gigId, text, actAs: _actAs);
@@ -229,7 +224,7 @@ class _ThreadViewState extends State<ThreadView> {
       body = _messages(t);
     }
 
-    final canClose = t != null && _modeFor(t) == _WriteMode.asker && !t.meta.isClosed;
+    final canClose = t != null && _modeFor(t) == WriteMode.asker && !t.meta.isClosed;
     return ColoredBox(
       color: cs.surface,
       child: Column(
@@ -255,7 +250,9 @@ class _ThreadViewState extends State<ThreadView> {
     final items = <Widget>[];
     DateTime? lastDay;
     ThreadMessage? prev;
-    for (final m in t.messages) {
+    final qs = questionsOf(t);
+    for (var index = 0; index < t.messages.length; index++) {
+      final m = t.messages[index];
       final time = m.time;
       if (time != null) {
         final day = DateTime(time.year, time.month, time.day);
@@ -278,6 +275,23 @@ class _ThreadViewState extends State<ThreadView> {
           pt != null &&
           time != null &&
           time.difference(pt) < _groupGap;
+      if (qs != null && index == qs.messageIndex) {
+        final n = qs.questions.items.length;
+        final plain = qs.parsed.plain;
+        items.add(_MessageRow(
+          message: ThreadMessage(
+            kind: m.kind,
+            author: m.author,
+            agentId: m.agentId,
+            when: m.when,
+            text: plain.isEmpty ? (n == 1 ? 'One question for you.' : '$n questions for you.') : plain,
+          ),
+          header: !grouped,
+        ));
+        items.add(_questionsPanel(t, qs));
+        prev = null;
+        continue;
+      }
       items.add(_MessageRow(message: m, header: !grouped));
       prev = m;
     }
@@ -292,12 +306,72 @@ class _ThreadViewState extends State<ThreadView> {
     );
   }
 
+  Map<String, RecordedAnswer> _answersFor(ThreadQuestions qs) => {...qs.answers, ..._pendingAnswers};
+
+  Future<void> _answerCard(GigThread t, QuestionItem item, String answer) async {
+    try {
+      await writeLine(board, t, answerLine(item.id, answer), speaker: _speaker);
+    } on ApiException catch (e) {
+      if (mounted) showError(context, e);
+      rethrow;
+    }
+    if (!mounted) return;
+    setState(() => _pendingAnswers[item.id] = RecordedAnswer(cleanAnswer(answer)));
+    _seenRevision = board.revisionOf(widget.gigId);
+    _markSeen();
+    await _load(quiet: true);
+    if (mounted) setState(() => _pendingAnswers.removeWhere((id, a) => questionsOf(_thread!)?.answers[id] == a));
+  }
+
+  /// The cards of a questions gig, in line with the message that carries them.
+  Widget _questionsPanel(GigThread t, ThreadQuestions qs) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final mode = _modeFor(t);
+    final open = !t.meta.isClosed;
+    final canAnswer = open && mode != WriteMode.none;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(68, 8, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (voiceEnabled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: open
+                      ? () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => CallPage(board: board, gigId: widget.gigId)),
+                          )
+                      : null,
+                  icon: const Icon(Icons.call),
+                  label: const Text('Talk it through'),
+                ),
+              ),
+            ),
+          QuestionCards(
+            questions: qs.questions,
+            answers: _answersFor(qs),
+            enabled: canAnswer,
+            onAnswer: (item, a) => _answerCard(t, item, a),
+            onConfirmInClaude: (link) => openInNewTab(link.toString()),
+          ),
+          if (open && mode == WriteMode.none)
+            Text('Pick one of yours in Speak as to answer here.',
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+
   Widget _composer(GigThread t) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final mode = _modeFor(t);
     final me = board.me;
-    final canSend = mode != _WriteMode.none && _hadText && !_sending;
+    final canSend = mode != WriteMode.none && _hadText && !_sending;
     final wide = MediaQuery.sizeOf(context).width >= 600;
 
     final speakAs = PopupMenuButton<String>(
@@ -350,7 +424,7 @@ class _ThreadViewState extends State<ThreadView> {
     );
 
     final Widget field;
-    if (mode == _WriteMode.none) {
+    if (mode == WriteMode.none) {
       field = Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
         child: Row(
@@ -369,7 +443,7 @@ class _ThreadViewState extends State<ThreadView> {
         ),
       );
     } else {
-      final to = mode == _WriteMode.asker ? t.meta.toAgent : t.meta.asker;
+      final to = mode == WriteMode.asker ? t.meta.toAgent : t.meta.asker;
       field = Focus(
         onKeyEvent: _onKey,
         child: TextField(
@@ -382,7 +456,7 @@ class _ThreadViewState extends State<ThreadView> {
           textInputAction: TextInputAction.newline,
           style: theme.textTheme.bodyLarge,
           decoration: InputDecoration(
-            hintText: mode == _WriteMode.asker
+            hintText: mode == WriteMode.asker
                 ? 'Follow up with ${to.isEmpty ? 'the agent' : to}'
                 : 'Reply to ${to.isEmpty ? 'the asker' : to}',
             filled: false,
@@ -452,14 +526,14 @@ class _ThreadViewState extends State<ThreadView> {
                     child: Row(
                       children: [
                         Expanded(child: Align(alignment: Alignment.centerLeft, child: speakAs)),
-                        if (mode != _WriteMode.none) sendButton,
+                        if (mode != WriteMode.none) sendButton,
                       ],
                     ),
                   ),
                 ],
               ),
             ),
-            if (kIsWeb && wide && mode != _WriteMode.none)
+            if (kIsWeb && wide && mode != WriteMode.none)
               Padding(
                 padding: const EdgeInsets.only(top: 5, right: 4),
                 child: Text(

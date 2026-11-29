@@ -61,11 +61,43 @@ Also needed:
 - the page loads the Firebase JavaScript SDK from `www.gstatic.com`, so a
   Content Security Policy on the server must allow it.
 
+## Questions and the voice call
+
+A gig whose text holds a fenced block marked `questions` shows as cards (choice buttons, a short text
+input, and "Confirm in Claude" for anything that would post, send, pay or delete). The block is JSON:
+
+```
+{"title": "...", "call": true, "session_link": "https://...",
+ "items": [{"id": "q1", "kind": "choice"|"text"|"confirm", "text": "...",
+            "options": ["..."], "pick": "...", "default": "..."}]}
+```
+
+Answers are lines in the thread: `answer q1: <answer>` (a tap) or `answer q1: <answer> (said on the
+call)`. The last line per id wins. Confirm items are never answered in the app: the button opens
+`session_link` in a new tab, where the person types the yes. A block that does not parse leaves the
+gig as plain text.
+
+"Talk it through" opens the call screen: the cards stay up while an ElevenLabs agent goes through them
+(package `elevenlabs_agents`, WebRTC, works in the browser). Client tools `show_question(id)` and
+`record_answer(id, answer)` drive the cards; a tap during the call tells the agent. The call starts
+only on the Start button (the browser asks for the microphone then). Links: `#/gig/<id>` opens a
+conversation, `#/gig/<id>/call` opens it on the call screen.
+
+The agent id is a build value, never a file in the repo: `--dart-define=SIDEGIG_VOICE_AGENT=<agent id>`.
+Without it the "Talk it through" button is not shown. No key is ever in the app. Browsers give the
+microphone only to https pages (and localhost).
+
 ## Layout of the code
 
 ```
 lib/
   main.dart            entry point
+  questions.dart       questions block parser, answer lines, agenda text (pure Dart)
+  deep_link.dart       #/gig/<id> and #/gig/<id>/call
+  question_cards.dart  the cards
+  thread_questions.dart  finds the questions and answers in a loaded thread
+  gig_writer.dart      who may write into a gig, and the write
+  call/                call screen, call state, the ElevenLabs line, browser helpers
   config.dart          build-time values (--dart-define)
   theme.dart           colours and component styles, light and dark
   api.dart             HTTP client and error type

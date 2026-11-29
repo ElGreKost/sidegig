@@ -33,6 +33,8 @@ dependencies:
   firebase_auth: ^7.1.0
   firebase_core: ^5.2.0
   http: ^1.6.0
+  # Official ElevenLabs agents SDK (LiveKit WebRTC). Pinned: the voice call must not change under us.
+  elevenlabs_agents: 0.6.1
   # Glyphs for the iOS-style controls Flutter shows on iPhones.
   cupertino_icons: ^2.0.0
 

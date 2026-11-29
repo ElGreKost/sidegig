@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../board.dart';
+import '../call/call_page.dart';
+import '../deep_link.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -41,6 +43,19 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     // Open on what needs the person, when something does.
     if (board.inbox.toAnswer.isNotEmpty) _dest = Dest.needsYou;
+    // A link to a gig (`#/gig/<id>`, `#/gig/<id>/call`) opens it once the first frame is up.
+    final link = takeLaunchLink();
+    if (link != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _open(link.gigId);
+        if (link.call) {
+          Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => CallPage(board: board, gigId: link.gigId),
+          ));
+        }
+      });
+    }
   }
 
   void _open(String gigId) {
