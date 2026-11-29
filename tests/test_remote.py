@@ -1,6 +1,12 @@
 """The board over Streamable HTTP: token -> identity, no impersonation, one claim winner, limits, audit, events."""
 import asyncio
 import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -204,3 +210,36 @@ def test_stale_takeover_over_http_has_one_winner_every_time(setup):
             thread = app.team("acme").board.read(gid)["thread"]
             assert thread.count("Took over from [w1]") == 1 and thread.count("Picked up.") == 2
     run(setup, sc, clock=clock)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="127.0.0.2 and free bind are Linux")
+def test_serve_listens_on_every_host_given(tmp_path):
+    """--host may repeat (loopback for agents, a mesh address for people's devices). An address that
+    is not up yet still binds, so the others keep working until it appears."""
+    Board(tmp_path / "board").init("t")
+    TeamStore(tmp_path / "state").add("acme", "Acme", tmp_path / "board", init=False)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+    proc = subprocess.Popen([sys.executable, "-m", "sidegig", "serve", "--state", str(tmp_path / "state"),
+                             "--host", "127.0.0.1", "--host", "127.0.0.2", "--host", "10.254.253.252",
+                             "--port", str(port), "--allowed-host", "127.0.0.1:*"],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        seen = {}
+        for _ in range(100):
+            for h in ("127.0.0.1", "127.0.0.2"):
+                try:
+                    seen[h] = httpx.get(f"http://{h}:{port}/healthz", timeout=1).status_code
+                except httpx.HTTPError:
+                    pass
+            if len(seen) == 2:
+                break
+            time.sleep(0.1)
+        assert seen == {"127.0.0.1": 200, "127.0.0.2": 200}
+        with pytest.raises(httpx.HTTPError):
+            httpx.get(f"http://127.0.0.3:{port}/healthz", timeout=1)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

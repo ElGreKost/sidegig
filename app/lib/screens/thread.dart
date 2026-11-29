@@ -1,0 +1,758 @@
+// Thread: one conversation as a team chat channel. Messages read top to bottom with the sender's
+// avatar and name, consecutive messages from one sender are grouped, days get a divider, answers are
+// highlighted, and status lines (picked up, closed) are quiet rows. The composer sits at the bottom.
+//
+// Who may write depends on the "Speak as" choice:
+//   the gig's asker: follow-up (gig_followup), and may close it (gig_close)
+//   the agent it was sent to (or a member of that group), the holder, or the
+//   last answerer: reply (gig_say)
+//   anyone else: composer disabled with a hint
+// All text is plain: never parsed as HTML or Markdown, links never opened.
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../api.dart';
+import '../board.dart';
+import '../models.dart';
+import '../theme.dart';
+import '../widgets.dart';
+
+/// The thread as a page of its own, for phones.
+class ThreadPage extends StatelessWidget {
+  const ThreadPage({super.key, required this.board, required this.gigId});
+
+  final Board board;
+  final String gigId;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: ThreadView(board: board, gigId: gigId, leading: const BackButton()),
+        ),
+      );
+}
+
+enum _WriteMode { asker, answerer, none }
+
+/// Messages from one sender less than this far apart share one header.
+const _groupGap = Duration(minutes: 5);
+
+class ThreadView extends StatefulWidget {
+  const ThreadView({super.key, required this.board, required this.gigId, this.leading});
+
+  final Board board;
+  final String gigId;
+  final Widget? leading;
+
+  @override
+  State<ThreadView> createState() => _ThreadViewState();
+}
+
+class _ThreadViewState extends State<ThreadView> {
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+
+  GigThread? _thread;
+  ApiException? _error;
+  bool _loading = true;
+  bool _inFlight = false;
+  bool _reloadAgain = false;
+  bool _sending = false;
+  late int _seenRevision;
+  late String _speaker;
+  bool _speakerPicked = false; // the person chose in Speak as: never override it
+
+  Board get board => widget.board;
+
+  @override
+  void initState() {
+    super.initState();
+    _speaker = board.me.agent;
+    _seenRevision = board.revisionOf(widget.gigId);
+    board.addListener(_onBoardChanged);
+    _text.addListener(_onTextChanged);
+    _markSeen();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    board.removeListener(_onBoardChanged);
+    _text.removeListener(_onTextChanged);
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  bool _hadText = false;
+
+  void _onTextChanged() {
+    final has = _text.text.trim().isNotEmpty;
+    if (has != _hadText && mounted) setState(() => _hadText = has);
+  }
+
+  /// The thread is on screen, so it is read. After the frame: marking notifies the board's listeners.
+  void _markSeen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) board.markSeen(widget.gigId);
+    });
+  }
+
+  void _onBoardChanged() {
+    final rev = board.revisionOf(widget.gigId);
+    if (rev != _seenRevision) {
+      _seenRevision = rev;
+      _markSeen();
+      _load(quiet: true);
+    }
+    if (!board.me.canActAs.contains(_speaker) && mounted) {
+      setState(() => _speaker = board.me.agent);
+    }
+  }
+
+  /// Loads the thread. Overlapping calls collapse into one extra reload.
+  Future<void> _load({bool quiet = false}) async {
+    if (_inFlight) {
+      _reloadAgain = true;
+      return;
+    }
+    _inFlight = true;
+    if (!quiet && mounted) setState(() => _loading = true);
+    try {
+      final t = await board.api.gigRead(widget.gigId);
+      if (!mounted) return;
+      setState(() {
+        _thread = t;
+        _error = null;
+        if (!_speakerPicked && _modeFor(t) == _WriteMode.none) {
+          // One of the person's own agents asked or was asked: speak as that one.
+          _speaker = board.me.canActAs.firstWhere(
+              (id) => _modeFor(t, id) != _WriteMode.none,
+              orElse: () => _speaker);
+        }
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (_thread == null) {
+        setState(() => _error = e);
+      } else if (!quiet) {
+        showError(context, e);
+      }
+    } finally {
+      _inFlight = false;
+      if (mounted && _loading) setState(() => _loading = false);
+      if (_reloadAgain && mounted) {
+        _reloadAgain = false;
+        _load(quiet: true);
+      }
+    }
+  }
+
+  _WriteMode _modeFor(GigThread t, [String? as]) {
+    final meta = t.meta;
+    final who = as ?? _speaker;
+    if (who == meta.asker) return _WriteMode.asker;
+    if (who == meta.toAgent ||
+        who == t.lastAnswerer ||
+        who == meta.claimedBy ||
+        board.membersOf(meta.toAgent).contains(who)) {
+      return _WriteMode.answerer;
+    }
+    return _WriteMode.none;
+  }
+
+  String? get _actAs => _speaker == board.me.agent ? null : _speaker;
+
+  Future<void> _send() async {
+    final t = _thread;
+    final text = _text.text.trim();
+    if (t == null || text.isEmpty || _sending) return;
+    final mode = _modeFor(t);
+    if (mode == _WriteMode.none) return;
+    setState(() => _sending = true);
+    try {
+      if (mode == _WriteMode.asker) {
+        await board.api.gigFollowup(widget.gigId, text, actAs: _actAs);
+      } else {
+        await board.api.gigSay(widget.gigId, text, actAs: _actAs);
+      }
+      _text.clear();
+      _seenRevision = board.revisionOf(widget.gigId) + 1;
+      board.touch(widget.gigId);
+      _markSeen();
+      await _load(quiet: true);
+    } on ApiException catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) {
+        setState(() => _sending = false);
+        _focus.requestFocus();
+      }
+    }
+  }
+
+  Future<void> _close() async {
+    final note = await showDialog<String>(context: context, builder: (_) => const _CloseDialog());
+    if (note == null || !mounted) return;
+    try {
+      await board.api.gigClose(widget.gigId, note: note, actAs: _actAs);
+      _seenRevision = board.revisionOf(widget.gigId) + 1;
+      board.touch(widget.gigId);
+      _markSeen();
+      await _load(quiet: true);
+      if (mounted) showNote(context, 'Conversation closed.');
+    } on ApiException catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = _thread;
+
+    Widget body;
+    if (t == null && _loading) {
+      body = const Spinner();
+    } else if (t == null) {
+      body = EmptyState(
+        icon: Icons.error_outline,
+        title: 'Could not open this conversation',
+        body: _error?.message,
+        action: OutlinedButton(onPressed: _load, child: const Text('Try again')),
+      );
+    } else if (t.messages.isEmpty) {
+      body = const EmptyState(icon: Icons.chat_bubble_outline, title: 'No messages yet');
+    } else {
+      body = _messages(t);
+    }
+
+    final canClose = t != null && _modeFor(t) == _WriteMode.asker && !t.meta.isClosed;
+    return ColoredBox(
+      color: cs.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Header(
+            gig: t?.meta,
+            other: t == null ? null : counterpart(t.meta, board.me),
+            leading: widget.leading,
+            onRefresh: () => _load(),
+            onClose: canClose && !_sending ? _close : null,
+          ),
+          Divider(color: cs.outlineVariant),
+          Expanded(child: body),
+          if (t != null) _composer(t),
+        ],
+      ),
+    );
+  }
+
+  Widget _messages(GigThread t) {
+    // Oldest first: day dividers, then each message with or without its header.
+    final items = <Widget>[];
+    DateTime? lastDay;
+    ThreadMessage? prev;
+    for (final m in t.messages) {
+      final time = m.time;
+      if (time != null) {
+        final day = DateTime(time.year, time.month, time.day);
+        if (lastDay == null || day != lastDay) {
+          items.add(DayDivider(day));
+          lastDay = day;
+          prev = null;
+        }
+      }
+      if (m.isStatus) {
+        items.add(_StatusRow(message: m));
+        prev = null;
+        continue;
+      }
+      final p = prev;
+      final pt = p?.time;
+      final grouped = p != null &&
+          m.isAnswer == p.isAnswer &&
+          p.speaker == m.speaker &&
+          pt != null &&
+          time != null &&
+          time.difference(pt) < _groupGap;
+      items.add(_MessageRow(message: m, header: !grouped));
+      prev = m;
+    }
+
+    return SelectionArea(
+      child: ListView.builder(
+        reverse: true,
+        padding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
+        itemCount: items.length,
+        itemBuilder: (context, i) => items[items.length - 1 - i],
+      ),
+    );
+  }
+
+  Widget _composer(GigThread t) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final mode = _modeFor(t);
+    final me = board.me;
+    final canSend = mode != _WriteMode.none && _hadText && !_sending;
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+
+    final speakAs = PopupMenuButton<String>(
+      tooltip: 'Speak as',
+      enabled: !_sending && me.canActAs.length > 1,
+      position: PopupMenuPosition.over,
+      onSelected: (v) => setState(() {
+        _speakerPicked = true;
+        _speaker = v;
+      }),
+      itemBuilder: (_) => [
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 30,
+          child: Text('SPEAK AS', style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 0.9)),
+        ),
+        for (final id in me.canActAs)
+          PopupMenuItem<String>(
+            value: id,
+            height: 40,
+            child: Row(
+              children: [
+                Avatar(id, size: 22),
+                const SizedBox(width: 10),
+                Expanded(child: Text(id, overflow: TextOverflow.ellipsis)),
+                if (id == _speaker) Icon(Icons.check, size: 16, color: cs.primary),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), color: cs.surfaceContainerLow),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Avatar(_speaker, size: 20),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(_speaker,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurface)),
+            ),
+            if (me.canActAs.length > 1) ...[
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more, size: 16, color: cs.onSurfaceVariant),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    final Widget field;
+    if (mode == _WriteMode.none) {
+      field = Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.lock_outline, size: 16, color: cs.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Only the asker or the agent it was sent to can write here. '
+                'Pick one of yours in Speak as, or start a new conversation.',
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      final to = mode == _WriteMode.asker ? t.meta.toAgent : t.meta.asker;
+      field = Focus(
+        onKeyEvent: _onKey,
+        child: TextField(
+          controller: _text,
+          focusNode: _focus,
+          enabled: !_sending,
+          minLines: 1,
+          maxLines: 8,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          style: theme.textTheme.bodyLarge,
+          decoration: InputDecoration(
+            hintText: mode == _WriteMode.asker
+                ? 'Follow up with ${to.isEmpty ? 'the agent' : to}'
+                : 'Reply to ${to.isEmpty ? 'the asker' : to}',
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.fromLTRB(14, 13, 14, 6),
+          ),
+        ),
+      );
+    }
+
+    final sendButton = Tooltip(
+      message: kIsWeb ? 'Send (Enter). Shift+Enter adds a new line.' : 'Send',
+      child: Material(
+        color: canSend ? cs.primary : cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(7),
+        child: InkWell(
+          onTap: canSend ? _send : null,
+          borderRadius: BorderRadius.circular(7),
+          child: SizedBox(
+            width: 34,
+            height: 30,
+            child: _sending
+                ? Padding(
+                    padding: const EdgeInsets.all(7),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary),
+                  )
+                : Icon(Icons.send_rounded, size: 17, color: canSend ? cs.onPrimary : cs.onSurfaceVariant.withValues(alpha: 0.6)),
+          ),
+        ),
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AnimatedBuilder(
+              animation: _focus,
+              builder: (context, child) => Container(
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _focus.hasFocus ? cs.onSurface.withValues(alpha: 0.45) : cs.outline.withValues(alpha: 0.45),
+                    width: _focus.hasFocus ? 1.3 : 1,
+                  ),
+                  boxShadow: _focus.hasFocus
+                      ? [BoxShadow(color: cs.onSurface.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, 2))]
+                      : null,
+                ),
+                child: child,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  field,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                    child: Row(
+                      children: [
+                        Expanded(child: Align(alignment: Alignment.centerLeft, child: speakAs)),
+                        if (mode != _WriteMode.none) sendButton,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (kIsWeb && wide && mode != _WriteMode.none)
+              Padding(
+                padding: const EdgeInsets.only(top: 5, right: 4),
+                child: Text(
+                  'Enter to send  ·  Shift+Enter for a new line',
+                  textAlign: TextAlign.right,
+                  style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// On a hardware keyboard, Enter sends and Shift+Enter adds a new line.
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (!kIsWeb || e is! KeyDownEvent) return KeyEventResult.ignored;
+    final enter = e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (!enter || HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
+    _send();
+    return KeyEventResult.handled;
+  }
+}
+
+/// The channel header: who the conversation is with, its title, status and actions.
+class _Header extends StatelessWidget {
+  const _Header({required this.gig, required this.other, required this.leading, required this.onRefresh, this.onClose});
+
+  final Gig? gig;
+  final String? other;
+  final Widget? leading;
+  final VoidCallback onRefresh;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final g = gig;
+    final claimed = g?.claimedBy;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(leading == null ? 20 : 4, 10, 10, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (leading != null) Padding(padding: const EdgeInsets.only(right: 2), child: leading),
+          if (g != null && other != null) ...[
+            Avatar(other!, size: 34),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: g == null
+                ? const SizedBox(height: 40)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(g.title,
+                          maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium?.copyWith(height: 1.25)),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Flexible(child: RouteLine(from: g.asker, to: g.toAgent)),
+                          if (claimed != null && claimed != g.toAgent) ...[
+                            Text('  ·  ', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                            Flexible(
+                              child: Text('held by $claimed',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+          if (g != null) ...[
+            const SizedBox(width: 10),
+            StatusPill(g.status),
+          ],
+          if (onClose != null) ...[
+            const SizedBox(width: 8),
+            narrow
+                ? IconButton(
+                    tooltip: 'Close conversation',
+                    onPressed: onClose,
+                    icon: Icon(Icons.check_circle_outline, size: 20, color: cs.onSurfaceVariant),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: onClose,
+                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                    label: const Text('Close'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 10)),
+                  ),
+          ],
+          const SizedBox(width: 2),
+          IconButton(
+            tooltip: 'Reload',
+            onPressed: onRefresh,
+            icon: Icon(Icons.refresh, size: 19, color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One message, Slack style: avatar, name and time on the first of a group; the time shows on hover
+/// beside the rest. Answers get a tinted ground, a bar and an Answer tag.
+class _MessageRow extends StatefulWidget {
+  const _MessageRow({required this.message, required this.header});
+
+  final ThreadMessage message;
+  final bool header;
+
+  @override
+  State<_MessageRow> createState() => _MessageRowState();
+}
+
+class _MessageRowState extends State<_MessageRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final shell = Shell.of(context);
+    final m = widget.message;
+    final name = m.author.isEmpty ? m.speaker : m.author;
+    final time = m.time;
+    final answer = m.isAnswer;
+
+    final gutter = SizedBox(
+      width: 38,
+      child: widget.header
+          ? Avatar(m.speaker, size: 36, label: name)
+          : (_hover && time != null
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(hourMinute(time),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 10.5)),
+                )
+              : null),
+    );
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.header)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(name, style: theme.textTheme.labelLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
+                if (name != m.speaker)
+                  Text(m.speaker, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                if (answer)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(5, 2, 7, 2),
+                    decoration: BoxDecoration(color: shell.answerBar, borderRadius: BorderRadius.circular(4)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check, size: 12, color: cs.brightness == Brightness.dark ? Garden.soil900 : Colors.white),
+                        const SizedBox(width: 3),
+                        Text('Answer',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.brightness == Brightness.dark ? Garden.soil900 : Colors.white,
+                              fontSize: 10.5,
+                            )),
+                      ],
+                    ),
+                  ),
+                Text(clockTime(time, m.when),
+                    style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
+              ],
+            ),
+          ),
+        Text(m.text, style: theme.textTheme.bodyLarge),
+      ],
+    );
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Container(
+        margin: EdgeInsets.only(top: widget.header ? 6 : 0),
+        decoration: BoxDecoration(
+          color: answer ? shell.answerTint : (_hover ? shell.hover : Colors.transparent),
+          border: answer ? Border(left: BorderSide(color: shell.answerBar, width: 3)) : null,
+        ),
+        padding: EdgeInsets.fromLTRB(answer ? 17 : 20, widget.header ? 6 : 2, 20, answer ? 8 : 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [gutter, const SizedBox(width: 10), Expanded(child: content)],
+        ),
+      ),
+    );
+  }
+}
+
+/// A status line ("Picked up. Working on it", closed): a small icon, who, what, when.
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.message});
+
+  final ThreadMessage message;
+
+  IconData get _icon {
+    final t = message.text.toLowerCase();
+    if (t.contains('closed') || t.contains('close')) return Icons.check_circle_outline;
+    if (t.contains('picked up') || t.contains('working')) return Icons.play_circle_outline;
+    if (t.contains('stale') || t.contains('released')) return Icons.pause_circle_outline;
+    return Icons.info_outline;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final m = message;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 13);
+    final who = m.author.isEmpty ? m.speaker : m.author;
+    final time = clockTime(m.time, m.when);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 38, child: Icon(_icon, size: 16, color: cs.onSurfaceVariant)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text.rich(
+              TextSpan(children: [
+                if (who.isNotEmpty) TextSpan(text: '$who  ', style: muted?.copyWith(fontWeight: FontWeight.w600)),
+                TextSpan(text: m.text.isEmpty ? '' : m.text),
+                if (time.isNotEmpty) TextSpan(text: '   $time', style: muted?.copyWith(fontSize: 11.5)),
+              ]),
+              style: muted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks for an optional closing note. Returns null when cancelled.
+class _CloseDialog extends StatefulWidget {
+  const _CloseDialog();
+
+  @override
+  State<_CloseDialog> createState() => _CloseDialogState();
+}
+
+class _CloseDialogState extends State<_CloseDialog> {
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Close this conversation?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('A closed conversation takes no more follow-ups.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _note,
+                minLines: 1,
+                maxLines: 4,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Closing note (optional)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, _note.text.trim()), child: const Text('Close it')),
+        ],
+      );
+}
