@@ -1,26 +1,27 @@
-// The signed-in shell. Wide screens (900 px and up) show a left rail, a list
-// pane and a thread pane side by side; phones get a bottom navigation bar and
-// push the thread as its own page.
+// The signed-in shell, laid out like a team chat. Wide screens (900 px and up) show the sidebar, the
+// conversation list and the open thread side by side. On phones the sidebar is the home screen; a
+// destination opens its list as a page, and a conversation opens as a page on top of that.
+// Ctrl+K (Cmd+K) or the search button opens the quick switcher.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../board.dart';
+import '../models.dart';
+import '../theme.dart';
 import '../widgets.dart';
-import 'agents.dart';
-import 'conversations.dart';
-import 'inbox.dart';
+import 'gig_list.dart';
 import 'new_conversation.dart';
+import 'sidebar.dart';
 import 'thread.dart';
 
-enum HomeTab { inbox, conversations, agents }
-
 const double _wideBreakpoint = 900;
-const double _extendedRailBreakpoint = 1200;
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.board, this.onSignOut});
 
   final Board board;
+
   /// Null when the device itself is the sign-in (a trusted private network): nothing to sign out of.
   final VoidCallback? onSignOut;
 
@@ -29,463 +30,310 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  HomeTab _tab = HomeTab.conversations;
+  Dest _dest = Dest.all;
   String? _selectedGigId;
   bool _wide = false;
 
   Board get board => widget.board;
 
+  @override
+  void initState() {
+    super.initState();
+    // Open on what needs the person, when something does.
+    if (board.inbox.toAnswer.isNotEmpty) _dest = Dest.needsYou;
+  }
+
   void _open(String gigId) {
     if (_wide) {
       setState(() => _selectedGigId = gigId);
     } else {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ThreadPage(board: board, gigId: gigId)));
+    }
+  }
+
+  void _go(Dest d) {
+    if (_wide) {
+      setState(() => _dest = d);
+    } else {
       Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => ThreadPage(board: board, gigId: gigId),
+        builder: (_) => _ListPage(board: board, dest: d, onNew: _newConversation),
       ));
     }
   }
 
-  Future<void> _newConversation() async {
+  Future<void> _newConversation([String? to]) async {
     final String? id;
     if (_wide) {
       id = await showDialog<String>(
         context: context,
-        builder: (_) => NewConversationScreen(board: board, asDialog: true),
+        builder: (_) => NewConversationScreen(board: board, asDialog: true, initialTo: to),
       );
     } else {
       id = await Navigator.of(context).push<String>(MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => NewConversationScreen(board: board),
+        builder: (_) => NewConversationScreen(board: board, initialTo: to),
       ));
     }
-    if (id != null && mounted) {
-      if (_tab == HomeTab.agents) setState(() => _tab = HomeTab.conversations);
-      _open(id);
-    }
+    if (id != null && mounted) _open(id);
+  }
+
+  Future<void> _search() async {
+    final id = await showDialog<String>(context: context, builder: (_) => QuickSwitcher(board: board));
+    if (id != null && mounted) _open(id);
   }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      _wide = constraints.maxWidth >= _wideBreakpoint;
-      return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
-    });
-  }
-
-  // ------------------------------------------------------------------ panes
-
-  Widget _listPane({required bool wide}) {
-    final header = PaneHeader(
-      title: switch (_tab) {
-        HomeTab.inbox => 'Inbox',
-        HomeTab.conversations => 'Conversations',
-        HomeTab.agents => 'Agents',
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
       },
-      board: board,
-      account: !wide,
-      onSignOut: widget.onSignOut,
-      onNew: wide && _tab != HomeTab.agents ? _newConversation : null,
+      child: Focus(
+        autofocus: true,
+        child: LayoutBuilder(builder: (context, constraints) {
+          _wide = constraints.maxWidth >= _wideBreakpoint;
+          return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
+        }),
+      ),
     );
-    final selected = wide ? _selectedGigId : null;
-    return switch (_tab) {
-      HomeTab.inbox => InboxPane(board: board, header: header, selectedId: selected, onOpen: _open),
-      HomeTab.conversations =>
-        ConversationsPane(board: board, header: header, selectedId: selected, onOpen: _open),
-      HomeTab.agents => AgentsPane(board: board, header: header),
-    };
   }
 
   Widget _buildWide(double width) {
     final cs = Theme.of(context).colorScheme;
-    final extended = width >= _extendedRailBreakpoint;
-    // Wide enough for the five filter chips on one line.
-    const listWidth = 380.0;
-
-    final Widget content;
-    if (_tab == HomeTab.agents) {
-      content = Expanded(child: _listPane(wide: true));
-    } else {
-      final id = _selectedGigId;
-      content = Expanded(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(width: listWidth, child: _listPane(wide: true)),
-            VerticalDivider(width: 1, color: cs.outlineVariant),
-            Expanded(
-              child: id == null
-                  ? const EmptyState(
-                      icon: Icons.forum_outlined,
-                      title: 'Pick a conversation',
-                      body: 'Choose one from the list to read it and join in.',
-                    )
-                  : ThreadView(key: ValueKey(id), board: board, gigId: id),
-            ),
-          ],
-        ),
-      );
-    }
-
+    final sidebarWidth = width >= 1200 ? 272.0 : 240.0;
+    final listWidth = width >= 1200 ? 380.0 : 330.0;
+    final id = _selectedGigId;
     return Scaffold(
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Rail(
-            board: board,
-            tab: _tab,
-            extended: extended,
-            onTab: (t) => setState(() => _tab = t),
-            onSignOut: widget.onSignOut,
+          SizedBox(
+            width: sidebarWidth,
+            child: Sidebar(
+              board: board,
+              dest: _dest,
+              onDest: _go,
+              onNew: _newConversation,
+              onSearch: _search,
+              onSignOut: widget.onSignOut,
+            ),
+          ),
+          SizedBox(
+            width: listWidth,
+            child: GigListPane(
+              board: board,
+              dest: _dest,
+              selectedId: id,
+              onOpen: _open,
+              onNew: _newConversation,
+            ),
           ),
           VerticalDivider(width: 1, color: cs.outlineVariant),
-          content,
+          Expanded(
+            child: id == null
+                ? const EmptyState(
+                    icon: Icons.forum_outlined,
+                    title: 'Pick a conversation',
+                    body: 'Choose one from the list to read it and join in, or start a new one with the pencil.',
+                  )
+                : ThreadView(key: ValueKey(id), board: board, gigId: id),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildNarrow() {
-    return ListenableBuilder(
-      listenable: board,
-      builder: (context, _) {
-        final toAnswer = board.inbox.toAnswer.length;
-        return Scaffold(
-          body: SafeArea(bottom: false, child: _listPane(wide: false)),
-          floatingActionButton: _tab == HomeTab.agents
-              ? null
-              : FloatingActionButton.extended(
-                  onPressed: _newConversation,
-                  tooltip: 'New conversation',
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('New'),
-                ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab.index,
-            onDestinationSelected: (i) => setState(() => _tab = HomeTab.values[i]),
-            destinations: [
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: toAnswer > 0,
-                  label: Text('$toAnswer'),
-                  child: const Icon(Icons.inbox_outlined),
-                ),
-                selectedIcon: Badge(
-                  isLabelVisible: toAnswer > 0,
-                  label: Text('$toAnswer'),
-                  child: const Icon(Icons.inbox),
-                ),
-                label: 'Inbox',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.forum_outlined),
-                selectedIcon: Icon(Icons.forum),
-                label: 'Conversations',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.smart_toy_outlined),
-                selectedIcon: Icon(Icons.smart_toy),
-                label: 'Agents',
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// Title row of a list pane, with the live state, and on wide screens the
-/// New conversation button; on phones the account menu.
-class PaneHeader extends StatelessWidget {
-  const PaneHeader(
-      {super.key, required this.title, required this.board, this.onNew, this.onSignOut, this.account = false});
-
-  final String title;
-  final Board board;
-  final VoidCallback? onNew;
-  final VoidCallback? onSignOut;
-  /// Shows the account button (narrow layouts; the rail shows it on wide ones).
-  final bool account;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 10, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(title, style: theme.textTheme.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-                const SizedBox(width: 10),
-                ListenableBuilder(
-                  listenable: board,
-                  builder: (context, _) => LiveIndicator(board.live, compact: true),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (onNew != null)
-            Tooltip(
-              message: 'New conversation',
-              child: FilledButton.tonalIcon(
-                onPressed: onNew,
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: const Text('New'),
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
-              ),
-            ),
-          if (account) _AccountButton(board: board, onSignOut: onSignOut),
-        ],
+    final shell = Shell.of(context);
+    return Scaffold(
+      backgroundColor: shell.sidebar,
+      body: Sidebar(
+        board: board,
+        dest: null,
+        phone: true,
+        onDest: _go,
+        onNew: _newConversation,
+        onSearch: _search,
+        onSignOut: widget.onSignOut,
       ),
     );
   }
 }
 
-class _AccountButton extends StatelessWidget {
-  const _AccountButton({required this.board, this.onSignOut});
+/// One destination's list as a page of its own, for phones.
+class _ListPage extends StatelessWidget {
+  const _ListPage({required this.board, required this.dest, required this.onNew});
 
   final Board board;
-  final VoidCallback? onSignOut;
+  final Dest dest;
+  final Future<void> Function([String? to]) onNew;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final me = board.me;
-    final who = me.name.isNotEmpty ? me.name : me.agent;
-    return PopupMenuButton<String>(
-      tooltip: 'Account',
-      position: PopupMenuPosition.under,
-      onSelected: (v) {
-        if (v == 'out') onSignOut?.call();
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem<String>(
-          enabled: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(who, style: theme.textTheme.titleSmall),
-              if (me.email.isNotEmpty)
-                Text(me.email, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              Text('Agent: ${me.agent}',
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ],
-          ),
+    return Scaffold(
+      backgroundColor: Shell.of(context).pane,
+      body: SafeArea(
+        bottom: false,
+        child: GigListPane(
+          board: board,
+          dest: dest,
+          leading: const BackButton(),
+          onOpen: (id) => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => ThreadPage(board: board, gigId: id))),
+          onNew: (to) => onNew(to),
         ),
-        const PopupMenuDivider(),
-        if (onSignOut != null)
-          const PopupMenuItem<String>(value: 'out', child: Text('Sign out'))
-        else
-          const PopupMenuItem<String>(enabled: false, child: Text('Recognised by this device')),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Monogram(who, size: 32, highlight: true),
       ),
+      floatingActionButton: dest.kind == DestKind.agent || dest.kind == DestKind.group
+          ? null
+          : FloatingActionButton(
+              onPressed: () => onNew(),
+              tooltip: 'New conversation',
+              child: const Icon(Icons.edit_square),
+            ),
     );
   }
 }
 
-/// The left rail on wide screens: navigation, then the signed-in person.
-class _Rail extends StatelessWidget {
-  const _Rail({
-    required this.board,
-    required this.tab,
-    required this.extended,
-    required this.onTab,
-    this.onSignOut,
-  });
+/// Jump to any conversation by typing part of its title or a name. Pops with the gig id.
+class QuickSwitcher extends StatefulWidget {
+  const QuickSwitcher({super.key, required this.board});
 
   final Board board;
-  final HomeTab tab;
-  final bool extended;
-  final ValueChanged<HomeTab> onTab;
-  final VoidCallback? onSignOut;
+
+  @override
+  State<QuickSwitcher> createState() => _QuickSwitcherState();
+}
+
+class _QuickSwitcherState extends State<QuickSwitcher> {
+  final _query = TextEditingController();
+  int _index = 0;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  List<Gig> _matches() {
+    final q = _query.text.trim().toLowerCase();
+    final gigs = widget.board.gigs.where((g) =>
+        q.isEmpty ||
+        g.title.toLowerCase().contains(q) ||
+        g.asker.toLowerCase().contains(q) ||
+        g.toAgent.toLowerCase().contains(q));
+    return gigs.take(30).toList();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e, List<Gig> matches) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (e.logicalKey == LogicalKeyboardKey.arrowDown) {
+      setState(() => _index = (_index + 1).clamp(0, matches.isEmpty ? 0 : matches.length - 1));
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
+      setState(() => _index = (_index - 1).clamp(0, matches.isEmpty ? 0 : matches.length - 1));
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (matches.isNotEmpty) Navigator.of(context).pop(matches[_index.clamp(0, matches.length - 1)].id);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: board,
-      builder: (context, _) {
-        final me = board.me;
-        final who = me.name.isNotEmpty ? me.name : me.agent;
-        final toAnswer = board.inbox.toAnswer.length;
-        final items = [
-          (HomeTab.inbox, Icons.inbox_outlined, Icons.inbox, 'Inbox', toAnswer),
-          (HomeTab.conversations, Icons.forum_outlined, Icons.forum, 'Conversations', 0),
-          (HomeTab.agents, Icons.smart_toy_outlined, Icons.smart_toy, 'Agents', 0),
-        ];
-        return Container(
-          width: extended ? 232 : 84,
-          color: cs.surfaceContainerLow,
-          child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(extended ? 20 : 0, 20, extended ? 20 : 0, 24),
-                  child: Row(
-                    mainAxisAlignment: extended ? MainAxisAlignment.start : MainAxisAlignment.center,
-                    children: [
-                      const BrandMark(size: 24),
-                      if (extended) ...[
-                        const SizedBox(width: 10),
-                        Text('sidegig',
-                            style: theme.textTheme.titleMedium?.copyWith(letterSpacing: -0.4)),
-                      ],
-                    ],
-                  ),
+    final shell = Shell.of(context);
+    final matches = _matches();
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      alignment: Alignment.topCenter,
+      insetPadding: EdgeInsets.fromLTRB(16, size.height > 700 ? 90 : 24, 16, 24),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 600, maxHeight: (size.height - 140).clamp(260.0, 560.0).toDouble()),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Focus(
+              onKeyEvent: (n, e) => _onKey(n, e, matches),
+              child: TextField(
+                controller: _query,
+                autofocus: true,
+                onChanged: (_) => setState(() => _index = 0),
+                style: theme.textTheme.bodyLarge,
+                decoration: InputDecoration(
+                  hintText: 'Find a conversation by title or name',
+                  prefixIcon: Icon(Icons.search, color: cs.onSurfaceVariant),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
                 ),
-                for (final (t, icon, selIcon, label, count) in items)
-                  _RailItem(
-                    icon: tab == t ? selIcon : icon,
-                    label: label,
-                    count: count,
-                    selected: tab == t,
-                    extended: extended,
-                    onTap: () => onTab(t),
-                  ),
-                const Spacer(),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: extended ? 20 : 0, vertical: 8),
-                  child: Align(
-                    alignment: extended ? Alignment.centerLeft : Alignment.center,
-                    child: LiveIndicator(board.live, compact: !extended),
-                  ),
-                ),
-                Divider(color: cs.outlineVariant),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(extended ? 16 : 8, 12, extended ? 12 : 8, 16),
-                  child: extended
-                      ? Row(
-                          children: [
-                            Monogram(who, size: 34, highlight: true),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+            ),
+            Divider(color: cs.outlineVariant),
+            Flexible(
+              child: matches.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text('No conversation matches.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.all(6),
+                      itemCount: matches.length,
+                      itemBuilder: (context, i) {
+                        final g = matches[i];
+                        final active = i == _index;
+                        return Material(
+                          color: active ? shell.selectedRow : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => Navigator.of(context).pop(g.id),
+                            onHover: (h) {
+                              if (h) setState(() => _index = i);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              child: Row(
                                 children: [
-                                  Text(who,
-                                      style: theme.textTheme.titleSmall,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
-                                  Text(me.email.isNotEmpty ? me.email : me.agent,
-                                      style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
+                                  Avatar(counterpart(g, widget.board.me), size: 26),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(g.title,
+                                            maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                                        RouteLine(from: g.asker, to: g.toAgent),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  StatusPill(g.status),
                                 ],
                               ),
                             ),
-                            if (onSignOut != null)
-                              IconButton(
-                                tooltip: 'Sign out',
-                                onPressed: onSignOut,
-                                icon: const Icon(Icons.logout, size: 20),
-                              ),
-                          ],
-                        )
-                      : Column(
-                          children: [
-                            Tooltip(
-                              message: me.email.isNotEmpty ? '$who\n${me.email}' : who,
-                              child: Monogram(who, size: 34, highlight: true),
-                            ),
-                            const SizedBox(height: 6),
-                            if (onSignOut != null)
-                              IconButton(
-                                tooltip: 'Sign out',
-                                onPressed: onSignOut,
-                                icon: const Icon(Icons.logout, size: 20),
-                              ),
-                          ],
-                        ),
-                ),
-              ],
+                          ),
+                        );
+                      },
+                    ),
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _RailItem extends StatelessWidget {
-  const _RailItem({
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.extended,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-  final bool selected;
-  final bool extended;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final fg = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
-    final badge = count > 0
-        ? Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(10)),
-            child: Text('$count', style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary)),
-          )
-        : null;
-
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: extended ? 12 : 10, vertical: 2),
-      child: Material(
-        color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: extended ? 12 : 4, vertical: extended ? 10 : 8),
-            child: extended
-                ? Row(
-                    children: [
-                      Icon(icon, size: 20, color: fg),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(label,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: selected ? cs.onSurface : cs.onSurfaceVariant,
-                              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                            )),
-                      ),
-                      if (badge != null) badge,
-                    ],
-                  )
-                : Column(
-                    children: [
-                      Badge(
-                        isLabelVisible: count > 0,
-                        label: Text('$count'),
-                        child: Icon(icon, size: 22, color: fg),
-                      ),
-                      const SizedBox(height: 4),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(label, maxLines: 1, style: theme.textTheme.labelSmall?.copyWith(color: fg)),
-                      ),
-                    ],
-                  ),
-          ),
+            Container(
+              color: cs.surfaceContainerLow,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text('↑ ↓ to move  ·  Enter to open  ·  Esc to close',
+                  style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
+            ),
+          ],
         ),
       ),
     );

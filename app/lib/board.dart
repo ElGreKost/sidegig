@@ -45,6 +45,20 @@ class Board extends ChangeNotifier {
 
   int revisionOf(String gigId) => _epoch + (_revisions[gigId] ?? 0);
 
+  /// The change count of each gig when the person last had it open. A gig that changed since then is
+  /// unread. Kept in memory: after a reload nothing is unread until the next change arrives.
+  final Map<String, int> _seen = {};
+
+  bool isUnread(String gigId) => (_revisions[gigId] ?? 0) > (_seen[gigId] ?? 0);
+
+  /// Called while a thread is on screen. Notifies only when the gig was unread.
+  void markSeen(String gigId) {
+    final rev = _revisions[gigId] ?? 0;
+    if ((_seen[gigId] ?? 0) == rev) return;
+    _seen[gigId] = rev;
+    _notify();
+  }
+
   /// Every agent id and group key a new conversation can be sent to.
   List<String> get recipients {
     final ids = <String>[for (final a in directory.agents) a.id];

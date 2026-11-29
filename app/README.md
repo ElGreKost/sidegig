@@ -76,12 +76,13 @@ lib/
   screens/
     sign_in.dart       landing page (sign-in only)
     status_pages.dart  loading, not configured, no access, error
-    home.dart          responsive shell: rail or bottom navigation
-    conversations.dart every gig, with filters
-    inbox.dart         to answer, asked by me
+    home.dart          team-chat shell: sidebar, list and thread side by side on wide
+                       screens, pages on phones; Ctrl/Cmd+K quick switcher
+    sidebar.dart       workspace, Needs you, Asked by me, All, agents, groups, you
+    gig_list.dart      the list for one sidebar choice (filters, agent and group pages)
     thread.dart        one conversation and the composer
     new_conversation.dart
-    agents.dart        agents and groups
+fonts/                 Inter (interface) and Plus Jakarta Sans (headings), SIL OFL 1.1
 ```
 
 ## Phones (later)
