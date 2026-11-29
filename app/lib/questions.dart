@@ -258,6 +258,15 @@ Map<String, String> agendaVariables(QuestionSet set) {
   };
 }
 
+/// What the agent says first, with this gig's title. Braces would read as a dynamic variable to the
+/// platform (and fail the call), so they never get in.
+String greeting(String title) {
+  final t = cleanAnswer(title).replaceAll('{', '(').replaceAll('}', ')');
+  final short = t.length > 120 ? '${t.substring(0, 120).trim()}...' : t;
+  return "Hi Kostis, it's your Claude session at GrowApps. "
+      "${short.isEmpty ? 'I have a few questions.' : 'I\'m calling about: $short.'} Is now a good time?";
+}
+
 /// The note the app sends the agent right after the call connects, so it knows the items. (The agent's
 /// prompt cannot read dynamic variables: the platform fails a call that names one it was not given.)
 String agendaNote(Map<String, String> variables) =>

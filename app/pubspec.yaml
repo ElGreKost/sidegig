@@ -35,6 +35,10 @@ dependencies:
   http: ^1.6.0
   # Official ElevenLabs agents SDK (LiveKit WebRTC). Pinned: the voice call must not change under us.
   elevenlabs_agents: 0.6.1
+  # Browser audio objects for the call (already in the build through the SDK; pinned to what it resolved).
+  web: 1.1.2
+  # The SDK's WebRTC layer; used directly on Android to pick the sound output (loudspeaker, earpiece, Bluetooth).
+  livekit_client: 2.14.0
   # Glyphs for the iOS-style controls Flutter shows on iPhones.
   cupertino_icons: ^2.0.0
 

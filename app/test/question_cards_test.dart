@@ -32,128 +32,146 @@ void main() {
   final set = parseQuestionsJson(jsonEncode(_json))!;
 
   group('QuestionCards', () {
-    testWidgets('choice shows the options with my pick marked, confirm only has its button', (tester) async {
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {},
-          onAnswer: (_, _) async {},
-          onConfirmInClaude: (_) {},
-        ),
-      )));
+    Widget cards({
+      Map<String, RecordedAnswer> answers = const {},
+      Future<void> Function(QuestionItem, String)? onAnswer,
+      void Function(Uri)? onConfirm,
+      bool enabled = true,
+      String? highlightId,
+      int tick = 0,
+      bool askOnCall = false,
+    }) =>
+        app(SingleChildScrollView(
+          child: QuestionCards(
+            questions: set,
+            answers: answers,
+            enabled: enabled,
+            highlightId: highlightId,
+            highlightTick: tick,
+            showAskOnCall: askOnCall,
+            onAnswer: onAnswer ?? (_, _) async {},
+            onConfirmInClaude: onConfirm ?? (_) {},
+          ),
+        ));
+
+    testWidgets('one question at a time: heading, step count, option rows with my pick tagged', (tester) async {
+      await tester.pumpWidget(cards());
+      expect(find.text('Which day?'), findsOneWidget);
+      expect(find.text('Step 1/3'), findsOneWidget);
       expect(find.text('Mon'), findsOneWidget);
-      expect(find.text('Tue (my pick)'), findsOneWidget);
-      expect(find.text('Wed'), findsOneWidget);
-      expect(find.text('If you skip this: none'), findsOneWidget);
-      expect(find.text('Confirm in Claude'), findsOneWidget);
-      // The confirm card has no approve, yes or send of its own: one Send, for the text card.
-      expect(find.text('Send'), findsOneWidget);
+      expect(find.text('Tue'), findsOneWidget);
+      expect(find.text('my pick'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsNWidgets(3));
+      expect(find.text('If you skip this: none'), findsNothing, reason: 'that is for step 2');
+      expect(find.text('Any extra words?'), findsNothing, reason: 'the next question is not on screen');
       expect(find.textContaining('Approve'), findsNothing);
-      expect(find.text('0 of 2 answered'), findsNothing);
-      expect(find.textContaining('(0 of 2 answered)'), findsOneWidget);
+      expect(find.text('Not sure, ask me on a call'), findsNothing);
+      expect(find.text('Back'), findsNothing, reason: 'nothing before step 1');
     });
 
-    testWidgets('a tap sends the option, a sent text sends the text', (tester) async {
+    testWidgets('the ask-on-call row is there when asked for, and sends that as the answer', (tester) async {
       final sent = <String>[];
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {},
-          onAnswer: (item, a) async => sent.add('${item.id}=$a'),
-          onConfirmInClaude: (_) {},
-        ),
-      )));
-      await tester.tap(find.text('Tue (my pick)'));
-      await tester.pump();
-      expect(sent, ['q1=Tue']);
-      await tester.enterText(find.byType(TextField), 'Make it short');
-      await tester.tap(find.text('Send'));
-      await tester.pump();
-      expect(sent, ['q1=Tue', 'q2=Make it short']);
+      await tester.pumpWidget(cards(askOnCall: true, onAnswer: (i, a) async => sent.add('${i.id}=$a')));
+      await tester.tap(find.text('Not sure, ask me on a call'));
+      await tester.pumpAndSettle();
+      expect(sent, ['q1=Not sure, ask me on a call']);
     });
 
-    testWidgets('confirm opens the session link and nothing else', (tester) async {
+    testWidgets('a tap records the answer and slides to the next question; a text goes by the arrow', (tester) async {
+      final sent = <String>[];
+      await tester.pumpWidget(cards(onAnswer: (item, a) async => sent.add('${item.id}=$a')));
+      await tester.tap(find.text('Tue'));
+      await tester.pumpAndSettle();
+      expect(sent, ['q1=Tue']);
+      expect(find.text('Any extra words?'), findsOneWidget);
+      expect(find.text('Step 2/3'), findsOneWidget);
+      expect(find.text('If you skip this: none'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Make it short');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(sent, ['q1=Tue', 'q2=Make it short']);
+      expect(find.text('Post it on LinkedIn?'), findsOneWidget);
+      expect(find.text('Step 3/3'), findsOneWidget);
+    });
+
+    testWidgets('Back returns to the previous question', (tester) async {
+      await tester.pumpWidget(cards(answers: const {'q1': RecordedAnswer('Mon')}));
+      expect(find.text('Any extra words?'), findsOneWidget, reason: 'starts at the first open question');
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Which day?'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsOneWidget, reason: 'the chosen option is marked');
+    });
+
+    testWidgets('confirm has only Confirm in Claude: it opens the session link and sends nothing', (tester) async {
       final opened = <Uri>[];
       final sent = <String>[];
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {},
-          onAnswer: (item, a) async => sent.add(a),
-          onConfirmInClaude: opened.add,
-        ),
-      )));
+      await tester.pumpWidget(cards(highlightId: 'q3', tick: 1, onAnswer: (item, a) async => sent.add(a), onConfirm: opened.add));
+      expect(find.text('Post it on LinkedIn?'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       await tester.tap(find.text('Confirm in Claude'));
       await tester.pump();
       expect(opened.single.toString(), 'https://claude.ai/code/session_x');
       expect(sent, isEmpty);
     });
 
-    testWidgets('a confirm item stays unanswered even when an answer line exists', (tester) async {
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {'q3': RecordedAnswer('yes')},
-          onAnswer: (_, _) async {},
-          onConfirmInClaude: (_) {},
-        ),
-      )));
-      expect(find.text('Answer: yes'), findsNothing);
+    testWidgets('the agent moving to a question moves the step, forward and back', (tester) async {
+      await tester.pumpWidget(cards(highlightId: 'q2', tick: 1));
+      expect(find.text('Any extra words?'), findsOneWidget);
+      await tester.pumpWidget(cards(highlightId: 'q1', tick: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Which day?'), findsOneWidget);
     });
 
-    testWidgets('answered cards show the answer, spoken ones say so, and can be changed', (tester) async {
+    testWidgets('after the last step a summary lists the answers, each with Change', (tester) async {
       final sent = <String>[];
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {'q1': RecordedAnswer('Mon'), 'q2': RecordedAnswer('short', spoken: true)},
-          onAnswer: (item, a) async => sent.add('${item.id}=$a'),
-          onConfirmInClaude: (_) {},
-        ),
-      )));
-      expect(find.text('Answer: Mon'), findsOneWidget);
-      expect(find.text('Answer: short (said on the call)'), findsOneWidget);
-      expect(find.textContaining('(2 of 2 answered)'), findsOneWidget);
+      await tester.pumpWidget(cards(
+        answers: const {'q1': RecordedAnswer('Mon'), 'q2': RecordedAnswer('short', spoken: true)},
+        onAnswer: (item, a) async => sent.add('${item.id}=$a'),
+      ));
+      expect(find.text('Your answers'), findsOneWidget);
+      expect(find.text('2 of 2 answered'), findsOneWidget);
+      expect(find.text('Mon'), findsOneWidget);
+      expect(find.text('short (said on the call)'), findsOneWidget);
+      expect(find.text('Change'), findsNWidgets(2));
+      // Changing one opens its step; a new pick is sent.
+      await tester.tap(find.text('Change').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Which day?'), findsOneWidget);
       await tester.tap(find.text('Wed'));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(sent, ['q1=Wed']);
+    });
+
+    testWidgets('a confirm item stays unanswered even when an answer line exists', (tester) async {
+      await tester.pumpWidget(cards(answers: const {'q1': RecordedAnswer('Mon'), 'q2': RecordedAnswer('x'), 'q3': RecordedAnswer('yes')}));
+      expect(find.text('Asked in the Claude chat'), findsOneWidget);
+      expect(find.text('yes'), findsNothing);
+      expect(find.text('2 of 2 answered'), findsOneWidget);
     });
 
     testWidgets('a closed gig takes no taps', (tester) async {
       final sent = <String>[];
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {},
-          enabled: false,
-          onAnswer: (item, a) async => sent.add(a),
-          onConfirmInClaude: (_) {},
-        ),
-      )));
+      await tester.pumpWidget(cards(enabled: false, onAnswer: (item, a) async => sent.add(a)));
       await tester.tap(find.text('Mon'), warnIfMissed: false);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(sent, isEmpty);
+      expect(find.text('Which day?'), findsOneWidget);
     });
 
-    testWidgets('a failed send keeps the card usable and says so', (tester) async {
-      await tester.pumpWidget(app(SingleChildScrollView(
-        child: QuestionCards(
-          questions: set,
-          answers: const {},
-          onAnswer: (_, _) async => throw Exception('no'),
-          onConfirmInClaude: (_) {},
-        ),
-      )));
+    testWidgets('a failed send stays on the question and says so', (tester) async {
+      await tester.pumpWidget(cards(onAnswer: (_, _) async => throw Exception('no')));
       await tester.tap(find.text('Mon'));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Could not send it. Try again.'), findsOneWidget);
+      expect(find.text('Which day?'), findsOneWidget);
     });
   });
 
   group('thread', () {
     setUp(() => eleven.voiceEnabled = true);
 
-    testWidgets('shows the text, the cards, and writes the answer line as Kostis', (tester) async {
+    testWidgets('shows the text and the first question, and writes the answer line as Kostis', (tester) async {
       tester.view.physicalSize = const Size(900, 1800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -164,21 +182,23 @@ void main() {
       expect(find.text('Three things before I go on.'), findsOneWidget);
       expect(find.textContaining('```questions'), findsNothing);
       expect(find.text('Talk it through'), findsOneWidget);
-      expect(find.text('Tue (my pick)'), findsOneWidget);
+      expect(find.text('Which day?'), findsOneWidget);
+      expect(find.text('Step 1/3'), findsOneWidget);
+      expect(find.text('Not sure, ask me on a call'), findsOneWidget);
 
-      await tester.tap(find.text('Tue (my pick)'));
+      await tester.tap(find.text('Tue'));
       await tester.pumpAndSettle();
-      // Kostis is the one the gig was sent to, so it is a reply, written as himself.
+      // Kostis is the one the gig was sent to, so it is a reply, written as himself, in the same format.
       expect(api.writes, ['say:answer q1: Tue']);
       expect(api.actAsSeen, [null]);
-      expect(find.text('Answer: Tue'), findsOneWidget);
+      expect(find.text('Any extra words?'), findsOneWidget);
 
-      // Changing it writes a new line, and the new one wins.
+      // Back, and a new pick writes a new line: the new one wins.
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Mon'));
       await tester.pumpAndSettle();
       expect(api.writes.last, 'say:answer q1: Mon');
-      expect(find.text('Answer: Mon'), findsOneWidget);
-      expect(find.text('Answer: Tue'), findsNothing);
     });
 
     testWidgets('a gig with broken questions is plain text', (tester) async {
@@ -195,7 +215,14 @@ void main() {
   });
 
   group('call page', () {
-    testWidgets('the call starts only on Start, the tools drive the cards, hang up saves what was said', (tester) async {
+    Future<void> settle(WidgetTester tester, [int n = 6]) async {
+      // The glow breathes while the call is live, so pumpAndSettle would never return.
+      for (var i = 0; i < n; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('the call starts only on Start, the tools drive the sheet, hang up saves what was said', (tester) async {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -203,29 +230,33 @@ void main() {
       final voice = FakeVoice();
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.light(),
-        home: CallPage(board: fakeBoard(api), gigId: 'g1', sessionFactory: voice.call),
+        home: CallPage(board: fakeBoard(api), gigId: 'g1', sessionFactory: voice.call, audio: FakeAudio()),
       ));
       await tester.pumpAndSettle();
       expect(voice.last, isNull, reason: 'no call before the tap');
       expect(find.text('Start'), findsOneWidget);
-      expect(find.text('Tue (my pick)'), findsOneWidget);
+      expect(find.text('Which day?'), findsOneWidget, reason: 'the questions are answerable before the call');
 
       await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       final s = voice.last!;
       expect(s.started, isTrue);
       expect(s.variables!['agenda_title'], 'Launch details');
-      expect(find.text('Listening.'), findsOneWidget);
+      expect(find.text('On the call.'), findsOneWidget);
+      expect(find.text('Start'), findsNothing);
 
-      // The agent moves to q2 and hears an answer.
+      // The agent moves to q2 and hears an answer: the compact sheet follows it.
       s.tools.showQuestion('q2');
       s.tools.recordAnswer('q2', 'keep it short');
-      await tester.pumpAndSettle();
-      expect(find.text('Answer: keep it short (said on the call)'), findsOneWidget);
+      await settle(tester, 8);
+      expect(find.text('Any extra words?'), findsOneWidget);
+      expect(find.text('Your answer: keep it short (said on the call)'), findsOneWidget);
 
-      // A tap on q1 is written at once, and the agent is told.
+      // A tap on q1 (Back, then the option) is written at once, and the agent is told.
+      await tester.tap(find.text('Back'));
+      await settle(tester, 8);
       await tester.tap(find.text('Mon'));
-      await tester.pumpAndSettle();
+      await settle(tester, 8);
       expect(api.writes, ['say:answer q1: Mon']);
       expect(s.updates.single, startsWith('Kostis picked Mon for q1 on screen.'));
 
@@ -236,12 +267,43 @@ void main() {
       expect(find.text('Call again'), findsOneWidget);
     });
 
+    testWidgets('mute and hang up are round buttons, the sheet can be folded away', (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final voice = FakeVoice();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: CallPage(board: fakeBoard(FakeApi(firstText: gigText())), gigId: 'g1', sessionFactory: voice.call, audio: FakeAudio()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Mute'));
+      await settle(tester);
+      expect(voice.last!.muted, isTrue);
+      expect(find.text('You are muted.'), findsOneWidget);
+      expect(find.byTooltip('Unmute'), findsOneWidget);
+      // The menu folds the question away and brings it back.
+      await tester.tap(find.byTooltip('More'));
+      await settle(tester, 4);
+      await tester.tap(find.text('Hide the question'));
+      await settle(tester, 6);
+      expect(find.text('Which day?'), findsNothing);
+      expect(find.text('Show the question'), findsOneWidget);
+      await tester.tap(find.text('Show the question'));
+      await settle(tester, 6);
+      expect(find.text('Which day?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hang up'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('a gig with no questions says so and never builds a call', (tester) async {
       final api = FakeApi(firstText: 'Just talk to me.');
       final voice = FakeVoice();
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.light(),
-        home: CallPage(board: fakeBoard(api), gigId: 'g1', sessionFactory: voice.call),
+        home: CallPage(board: fakeBoard(api), gigId: 'g1', sessionFactory: voice.call, audio: FakeAudio()),
       ));
       await tester.pumpAndSettle();
       expect(find.text('This conversation has no questions'), findsOneWidget);

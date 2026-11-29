@@ -8,7 +8,7 @@
 
 import 'package:elevenlabs_agents/elevenlabs_agents.dart';
 
-import '../questions.dart' show agendaNote;
+import '../questions.dart' show agendaNote, greeting;
 import 'voice_call.dart';
 
 /// The agent to call, from the build (`--dart-define=SIDEGIG_VOICE_AGENT=<id>`, set by
@@ -45,6 +45,13 @@ class ElevenSession implements VoiceSession {
       },
       callbacks: ConversationCallbacks(
         onModeChange: ({required mode}) => events.onSpeaking(mode == ConversationMode.speaking),
+        onVadScore: ({required vadScore}) => events.onVad?.call(vadScore),
+        // Captions: the final lines of both sides, and the live transcripts when the platform sends them.
+        onMessage: ({required message, required source}) =>
+            source == Role.ai ? events.onAgentText?.call(message, true) : events.onUserText?.call(message, true),
+        onTentativeAgentResponse: ({required response}) => events.onAgentText?.call(response, false),
+        onTentativeUserTranscript: ({required transcript, required eventId}) => events.onUserText?.call(transcript, false),
+        onUserTranscript: ({required transcript, required eventId}) => events.onUserText?.call(transcript, true),
         onDisconnect: (_) => events.onDisconnect(),
         onError: (message, [context]) => events.onError('The line had a problem. $message'),
       ),
@@ -59,7 +66,15 @@ class ElevenSession implements VoiceSession {
     // The questions go in as dynamic variables (no override needed) and as a note the prompt knows
     // about: the agent's prompt does not name the variables, because the platform fails a call that
     // names a variable it was not given, and the older talk page link gives none.
-    await _client.startSession(agentId: agentId, dynamicVariables: Map<String, dynamic>.from(dynamicVariables));
+    // Only the first message is overridden (the agent allows nothing else): the greeting names this
+    // gig's title, so it does not depend on what an earlier session left in the agent.
+    await _client.startSession(
+      agentId: agentId,
+      dynamicVariables: Map<String, dynamic>.from(dynamicVariables),
+      overrides: ConversationOverrides(
+        agent: AgentOverrides(firstMessage: greeting(dynamicVariables['agenda_title'] ?? '')),
+      ),
+    );
     _client.sendContextualUpdate(agendaNote(dynamicVariables));
   }
 

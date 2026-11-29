@@ -7,9 +7,13 @@
 // When Kostis taps an option during the call, [tapped] tells the agent so it does not ask again.
 // When the call ends, [finish] hands the spoken answers back as thread lines (once).
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../questions.dart';
+import 'audio_output.dart';
+import 'platform.dart' show createCallAudio;
 
 enum CallPhase { ready, connecting, live, ended, failed }
 
@@ -23,9 +27,24 @@ abstract class VoiceSession {
 
 /// Callbacks a [VoiceSession] uses to report what happens on the line.
 class VoiceEvents {
-  VoiceEvents({required this.onSpeaking, required this.onDisconnect, required this.onError});
+  VoiceEvents({
+    required this.onSpeaking,
+    required this.onDisconnect,
+    required this.onError,
+    this.onVad,
+    this.onAgentText,
+    this.onUserText,
+  });
+
+  /// What Claude said, as it comes ([isFinal] false while it is still being built) and what the
+  /// person said, live or final. These become the captions on the call screen.
+  final void Function(String text, bool isFinal)? onAgentText;
+  final void Function(String text, bool isFinal)? onUserText;
 
   final void Function(bool agentSpeaking) onSpeaking;
+
+  /// The platform's voice activity score for the person, 0 to 1 (a second signal for the wave).
+  final void Function(double score)? onVad;
   final void Function() onDisconnect;
   final void Function(String message) onError;
 }
@@ -44,13 +63,30 @@ class VoiceTools {
 /// Writes the final answer lines of a call into the thread.
 typedef WriteAnswers = Future<void> Function(List<String> lines);
 
+/// One line of the live captions: Claude's words or the person's.
+class Caption {
+  Caption(this.fromClaude, this.text, {this.live = false});
+
+  final bool fromClaude;
+  String text;
+
+  /// Still being built (a streaming transcript). A final line that arrives whole is revealed word
+  /// by word at speaking pace by the screen.
+  bool live;
+}
+
 class VoiceCallController extends ChangeNotifier {
   VoiceCallController({
     required this.questions,
     required VoiceSessionFactory sessionFactory,
     required WriteAnswers writeAnswers,
+    CallAudio? audio,
   })  : _factory = sessionFactory,
-        _write = writeAnswers;
+        _write = writeAnswers,
+        audio = audio ?? createCallAudio();
+
+  /// The browser's audio: unlocked inside the Start tap, checked while the call runs.
+  final CallAudio audio;
 
   final QuestionSet questions;
   final VoiceSessionFactory _factory;
@@ -69,6 +105,16 @@ class VoiceCallController extends ChangeNotifier {
   /// Answers heard on the call, by question id, in the order they were given.
   final Map<String, String> spoken = {};
 
+  /// The captions of this call, oldest first.
+  final List<Caption> captions = [];
+
+  /// Whether the agent's voice is playing. [audioBlocked] turns true when the browser keeps it paused
+  /// for two checks in a row: then the screen shows "Tap to hear Claude".
+  AgentAudio agentAudio = AgentAudio.none;
+  bool get audioBlocked => _blockedChecks >= 2;
+  int _blockedChecks = 0;
+  Timer? _audioTimer;
+
   VoiceSession? _session;
   bool _finished = false;
   bool _disposed = false;
@@ -84,7 +130,13 @@ class VoiceCallController extends ChangeNotifier {
   /// Starts the call. Call it from a tap: the browser asks for the microphone here and nowhere else.
   Future<void> start() async {
     if (busy) return;
+    // First thing, with no await before it: this runs inside the tap, which is what lets the browser
+    // play sound for this page.
+    audio.unlock();
     _finished = false;
+    captions.clear();
+    _blockedChecks = 0;
+    agentAudio = AgentAudio.none;
     _set(() {
       phase = CallPhase.connecting;
       error = null;
@@ -98,11 +150,21 @@ class VoiceCallController extends ChangeNotifier {
           onSpeaking: (s) => _set(() => agentSpeaking = s),
           onDisconnect: () => _ended(),
           onError: (m) => _set(() => error = m),
+          onAgentText: (t, f) => _caption(true, t, f),
+          onUserText: (t, f) => _caption(false, t, f),
+          onVad: (v) {
+            _vad = v;
+            _vadAt = DateTime.now();
+          },
         ),
       );
       _session = session;
       await session.start(agendaVariables(questions));
       if (phase == CallPhase.connecting) _set(() => phase = CallPhase.live);
+      unawaited(audio.startMeters());
+      unawaited(audio.playAgentAudio());
+      _audioTimer?.cancel();
+      _audioTimer = Timer.periodic(const Duration(milliseconds: 600), (_) => _checkAudio());
     } catch (e) {
       _session = null;
       _set(() {
@@ -111,6 +173,46 @@ class VoiceCallController extends ChangeNotifier {
       });
     }
   }
+
+  void _checkAudio() {
+    if (!live) return;
+    audio.applyOutput();
+    final now = audio.agentAudio();
+    final blocked = now == AgentAudio.blocked ? _blockedChecks + 1 : 0;
+    if (now != agentAudio || (blocked >= 2) != (_blockedChecks >= 2)) {
+      _blockedChecks = blocked;
+      _set(() => agentAudio = now);
+    } else {
+      _blockedChecks = blocked;
+    }
+  }
+
+  /// "Tap to hear Claude": plays the agent's voice from inside a tap.
+  Future<void> hearClaude() async {
+    final now = await audio.playAgentAudio();
+    _blockedChecks = 0;
+    _set(() => agentAudio = now);
+  }
+
+  Future<AudioRoutes> audioRoutes() => audio.routes();
+
+  Future<void> selectAudioRoute(String id) async {
+    await audio.selectRoute(id);
+    _set(() {});
+  }
+
+  /// Levels for the wave, 0 to 1. The person's only counts while the microphone is on.
+  double get micLevel {
+    if (!live || muted) return 0;
+    final age = DateTime.now().difference(_vadAt).inMilliseconds;
+    final vad = age > 500 ? 0.0 : _vad * (1 - age / 500);
+    final mic = audio.micLevel();
+    return mic > vad ? mic : vad;
+  }
+
+  double _vad = 0;
+  DateTime _vadAt = DateTime.fromMillisecondsSinceEpoch(0);
+  double get agentLevel => live ? audio.agentLevel() : 0;
 
   static String _reason(Object e) {
     final s = e.toString();
@@ -122,6 +224,23 @@ class VoiceCallController extends ChangeNotifier {
       return 'No microphone found, or this page is not allowed to use it.';
     }
     return 'Could not start the call. Try again.';
+  }
+
+  void _caption(bool claude, String text, bool isFinal) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    _set(() {
+      final last = captions.isEmpty ? null : captions.last;
+      if (last != null && last.fromClaude == claude && last.live) {
+        last.text = t;
+        last.live = !isFinal;
+      } else if (last != null && last.fromClaude == claude && isFinal && last.text == t) {
+        // The same final line again (two events carry it): nothing new to show.
+      } else {
+        captions.add(Caption(claude, t, live: !isFinal));
+      }
+      if (captions.length > 40) captions.removeAt(0);
+    });
   }
 
   Future<void> hangUp() async {
@@ -189,7 +308,14 @@ class VoiceCallController extends ChangeNotifier {
 
   // ------------------------------------------------------------- ending
 
+  void _stopAudio() {
+    _audioTimer?.cancel();
+    _audioTimer = null;
+    audio.stopMeters();
+  }
+
   Future<void> _ended() async {
+    _stopAudio();
     if (phase != CallPhase.failed) _set(() => phase = CallPhase.ended);
     _set(() => agentSpeaking = false);
     await finish();
@@ -212,6 +338,7 @@ class VoiceCallController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopAudio();
     final s = _session;
     if (s != null) {
       // Leaving the screen hangs up and still saves what was said.

@@ -63,8 +63,11 @@ Also needed:
 
 ## Questions and the voice call
 
-A gig whose text holds a fenced block marked `questions` shows as cards (choice buttons, a short text
-input, and "Confirm in Claude" for anything that would post, send, pay or delete). The block is JSON:
+A gig whose text holds a fenced block marked `questions` shows as one question at a time (the question as
+a heading with "Step 1/4", option rows with a chevron and the session's pick tagged "my pick", a text
+question with one input and a send arrow, "Confirm in Claude" for anything that would post, send, pay or
+delete, and a last row "Not sure, ask me on a call"). A tap records the answer and slides to the next one;
+Back returns; after the last step a summary lists the answers with Change. The block is JSON:
 
 ```
 {"title": "...", "call": true, "session_link": "https://...",
@@ -77,11 +80,22 @@ call)`. The last line per id wins. Confirm items are never answered in the app: 
 `session_link` in a new tab, where the person types the yes. A block that does not parse leaves the
 gig as plain text.
 
-"Talk it through" opens the call screen: the cards stay up while an ElevenLabs agent goes through them
+"Talk it through" opens the call screen, in the manner of a live voice assistant: black, a back arrow,
+a sound output button and a menu on top; live captions in the middle (Claude's words as large white text
+that streams in at speaking pace, what you said as a grey bubble on the right, older lines fading); the
+current question as a compact sheet above a soft glow at the bottom that is the voice (it breathes when
+idle, swells with Claude's output level, and turns into a tall blue plume when you speak); a mute button
+on one side of the glow and hang up on the other. An ElevenLabs agent goes through the questions
 (package `elevenlabs_agents`, WebRTC, works in the browser). Client tools `show_question(id)` and
-`record_answer(id, answer)` drive the cards; a tap during the call tells the agent. The call starts
-only on the Start button (the browser asks for the microphone then). Links: `#/gig/<id>` opens a
-conversation, `#/gig/<id>/call` opens it on the call screen.
+`record_answer(id, answer)` drive the sheet; a tap during the call tells the agent. The call starts only
+on the Start button: the same tap unlocks the browser's audio and asks for the microphone. If the browser
+still holds Claude's voice back, a big "Tap to hear Claude" button shows. The greeting names the gig's
+title: the app sends it as the first_message override (the only override the agent allows). Links:
+`#/gig/<id>` opens a conversation, `#/gig/<id>/call` opens it on the call screen.
+
+Where the sound goes: a browser page cannot choose it on Android Chrome (`setSinkId` and
+`selectAudioOutput` are not supported there), so the sound sheet says so; the Android app lists
+loudspeaker, earpiece and Bluetooth (livekit_client Hardware, flutter_webrtc) and switches between them.
 
 The agent id is a build value, never a file in the repo: `--dart-define=SIDEGIG_VOICE_AGENT=<agent id>`.
 Without it the "Talk it through" button is not shown. No key is ever in the app. Browsers give the
@@ -94,7 +108,7 @@ lib/
   main.dart            entry point
   questions.dart       questions block parser, answer lines, agenda text (pure Dart)
   deep_link.dart       #/gig/<id> and #/gig/<id>/call
-  question_cards.dart  the cards
+  question_cards.dart  the questions, one step at a time, and the summary
   thread_questions.dart  finds the questions and answers in a loaded thread
   gig_writer.dart      who may write into a gig, and the write
   call/                call screen, call state, the ElevenLabs line, browser helpers

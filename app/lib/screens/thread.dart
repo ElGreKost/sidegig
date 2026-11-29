@@ -355,6 +355,7 @@ class _ThreadViewState extends State<ThreadView> {
             questions: qs.questions,
             answers: _answersFor(qs),
             enabled: canAnswer,
+            showAskOnCall: voiceEnabled,
             onAnswer: (item, a) => _answerCard(t, item, a),
             onConfirmInClaude: (link) => openInNewTab(link.toString()),
           ),

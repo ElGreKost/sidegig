@@ -2,6 +2,7 @@
 
 import 'package:sidegig_app/api.dart';
 import 'package:sidegig_app/board.dart';
+import 'package:sidegig_app/call/audio_output.dart';
 import 'package:sidegig_app/call/voice_call.dart';
 import 'package:sidegig_app/models.dart';
 
@@ -110,4 +111,51 @@ class FakeVoice {
     last = s;
     return s;
   }
+}
+
+/// The browser's audio, by hand: set [state] to make the voice blocked, read what was asked of it.
+class FakeAudio implements CallAudio {
+  AgentAudio state = AgentAudio.playing;
+
+  /// What the browser does with the next play(): true once a tap has unlocked it.
+  bool allowPlay = false;
+  final List<String> calls = [];
+  double mic = 0;
+  double agent = 0;
+  AudioRoutes routesNow = const AudioRoutes();
+  String? chosen;
+
+  @override
+  void unlock() => calls.add('unlock');
+
+  @override
+  Future<void> startMeters() async => calls.add('meters');
+
+  @override
+  void stopMeters() => calls.add('stop');
+
+  @override
+  AgentAudio agentAudio() => state;
+
+  @override
+  Future<AgentAudio> playAgentAudio() async {
+    calls.add('play');
+    if (allowPlay) state = AgentAudio.playing;
+    return state;
+  }
+
+  @override
+  Future<AudioRoutes> routes() async => routesNow;
+
+  @override
+  Future<void> selectRoute(String id) async => chosen = id;
+
+  @override
+  void applyOutput() {}
+
+  @override
+  double micLevel() => mic;
+
+  @override
+  double agentLevel() => agent;
 }

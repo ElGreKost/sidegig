@@ -377,7 +377,7 @@ packages:
     source: hosted
     version: "6.1.0"
   livekit_client:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: livekit_client
       sha256: d13e2d38f0795c416f65c3e2decb03e451d48bf03baa4c8225c8a8baa8b470ca
@@ -686,7 +686,7 @@ packages:
     source: hosted
     version: "15.4.0"
   web:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: web
       sha256: e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b

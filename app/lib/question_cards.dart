@@ -1,16 +1,23 @@
-// The question cards of a questions gig.
+// The questions of a questions gig, one at a time.
 //
-//   choice   option buttons, the session's pick marked "(my pick)"
-//   text     a short input
+//   choice   the options as full-width rows (a chevron on the right, thin dividers), the session's
+//            pick tagged "my pick"; a tap records the answer and slides to the next question
+//   text     one input with a send arrow
 //   confirm  only "Confirm in Claude": it opens the asking session in a new tab, where the person
 //            types the yes. Nothing in the app approves anything.
 //
-// A tap or a sent text calls [QuestionCards.onAnswer]. An answered card shows the answer (and
-// "said on the call" for a spoken one) and stays open to change: a new answer wins.
+// Above each step: the question as a heading and "Step 2/4". A small Back control returns to the
+// previous question. After the last step a summary lists the answers, each with "Change".
+//
+// A tap or a sent text calls [QuestionCards.onAnswer] and the answer line posted to the gig is the
+// same as ever (`answer q1: ...`). The agent on a call moves the step with [highlightId].
 
 import 'package:flutter/material.dart';
 
 import 'questions.dart';
+
+/// The row that hands a question to the call instead of answering it.
+const String askOnCallAnswer = 'Not sure, ask me on a call';
 
 class QuestionCards extends StatefulWidget {
   const QuestionCards({
@@ -22,12 +29,15 @@ class QuestionCards extends StatefulWidget {
     this.enabled = true,
     this.highlightId,
     this.highlightTick = 0,
+    this.showAskOnCall = false,
+    this.showTitle = true,
+    this.compact = false,
   });
 
   final QuestionSet questions;
   final Map<String, RecordedAnswer> answers;
 
-  /// Sends one answer. Should throw when it fails; the card then keeps what was typed.
+  /// Sends one answer. Should throw when it fails; the step then stays and says so.
   final Future<void> Function(QuestionItem item, String answer) onAnswer;
 
   /// Opens the asking session (new tab).
@@ -36,31 +46,77 @@ class QuestionCards extends StatefulWidget {
   /// False when the gig is closed.
   final bool enabled;
 
-  /// The card to light up, and a counter that scrolls to it again each time it grows.
+  /// The question the call is on, and a counter that moves the step again each time it grows.
   final String? highlightId;
   final int highlightTick;
+
+  /// Adds the last row "Not sure, ask me on a call" to choice and text steps.
+  final bool showAskOnCall;
+
+  /// The gig's title above the steps (the call screen has its own).
+  final bool showTitle;
+
+  /// Tighter rows and a smaller heading, for the sheet on the call screen.
+  final bool compact;
 
   @override
   State<QuestionCards> createState() => _QuestionCardsState();
 }
 
 class _QuestionCardsState extends State<QuestionCards> {
-  final Map<String, GlobalKey> _keys = {};
+  late int _step;
+  bool _forward = true;
 
-  GlobalKey _key(String id) => _keys.putIfAbsent(id, GlobalKey.new);
+  List<QuestionItem> get _items => widget.questions.items;
+
+  @override
+  void initState() {
+    super.initState();
+    _step = _firstOpen();
+    final h = _indexOf(widget.highlightId);
+    if (h != null) _step = h;
+  }
+
+  /// The first question still waiting for an answer, or the summary when every answerable one has one.
+  int _firstOpen() {
+    for (var i = 0; i < _items.length; i++) {
+      final item = _items[i];
+      if (!item.isConfirm && !widget.answers.containsKey(item.id)) return i;
+    }
+    return _items.length;
+  }
+
+  int? _indexOf(String? id) {
+    if (id == null) return null;
+    final i = _items.indexWhereId(id);
+    return i < 0 ? null : i;
+  }
+
+  void _go(int step) {
+    final next = step.clamp(0, _items.length);
+    if (next == _step) return;
+    setState(() {
+      _forward = next > _step;
+      _step = next;
+    });
+  }
 
   @override
   void didUpdateWidget(QuestionCards old) {
     super.didUpdateWidget(old);
-    final id = widget.highlightId;
-    if (id != null && (id != old.highlightId || widget.highlightTick != old.highlightTick)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = _keys[id]?.currentContext;
-        if (ctx != null && ctx.mounted) {
-          Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 300), alignment: 0.15, curve: Curves.easeOut);
-        }
-      });
+    final h = _indexOf(widget.highlightId);
+    if (h != null && (widget.highlightId != old.highlightId || widget.highlightTick != old.highlightTick)) {
+      _go(h);
     }
+    if (_step > _items.length) _step = _items.length;
+  }
+
+  Future<void> _answer(QuestionItem item, String answer) async {
+    await widget.onAnswer(item, answer);
+    if (!mounted) return;
+    // Tapping the question the person is on moves them on; changing one from the summary comes back to it.
+    final at = _items.indexOf(item);
+    if (at == _step) _go(_step + 1);
   }
 
   @override
@@ -68,64 +124,100 @@ class _QuestionCardsState extends State<QuestionCards> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final set = widget.questions;
-    final answered = set.answerable.where((i) => widget.answers.containsKey(i.id)).length;
-    final total = set.answerable.length;
+    final summary = _step >= _items.length;
+    final child = summary
+        ? _Summary(
+            key: const ValueKey('summary'),
+            questions: set,
+            answers: widget.answers,
+            enabled: widget.enabled,
+            onChange: _go,
+            onConfirmInClaude: widget.onConfirmInClaude,
+          )
+        : _Step(
+            key: ValueKey('step-$_step-${_items[_step].id}'),
+            item: _items[_step],
+            number: _step + 1,
+            total: _items.length,
+            answer: widget.answers[_items[_step].id],
+            enabled: widget.enabled,
+            sessionUri: set.sessionUri,
+            showAskOnCall: widget.showAskOnCall,
+            compact: widget.compact,
+            onAnswer: (a) => _answer(_items[_step], a),
+            onConfirmInClaude: widget.onConfirmInClaude,
+            onBack: _step > 0 ? () => _go(_step - 1) : null,
+            onNext: () => _go(_step + 1),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 4, 2, 8),
-          child: Text(
-            total == 0
-                ? (set.title.isEmpty ? 'Questions' : set.title)
-                : '${set.title.isEmpty ? 'Questions' : set.title}  ($answered of $total answered)',
-            style: theme.textTheme.titleSmall?.copyWith(color: cs.onSurface),
-          ),
-        ),
-        for (final item in set.items)
+        if (widget.showTitle && set.title.isNotEmpty)
           Padding(
-            key: _key(item.id),
-            padding: const EdgeInsets.only(bottom: 10),
-            child: QuestionCard(
-              item: item,
-              answer: widget.answers[item.id],
-              enabled: widget.enabled,
-              highlighted: widget.highlightId == item.id,
-              sessionUri: set.sessionUri,
-              onAnswer: (a) => widget.onAnswer(item, a),
-              onConfirmInClaude: widget.onConfirmInClaude,
-            ),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(set.title, style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
           ),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (w, anim) {
+            final incoming = w.key == child.key;
+            final dir = _forward ? 1.0 : -1.0;
+            final offset = Tween<Offset>(begin: Offset(incoming ? dir * 0.25 : -dir * 0.25, 0), end: Offset.zero).animate(anim);
+            return FadeTransition(opacity: anim, child: SlideTransition(position: offset, child: w));
+          },
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.topCenter,
+            children: [...previous, ?current],
+          ),
+          child: child,
+        ),
       ],
     );
   }
 }
 
-class QuestionCard extends StatefulWidget {
-  const QuestionCard({
+extension on List<QuestionItem> {
+  int indexWhereId(String id) => indexWhere((i) => i.id == id);
+}
+
+class _Step extends StatefulWidget {
+  const _Step({
     super.key,
     required this.item,
+    required this.number,
+    required this.total,
     required this.answer,
     required this.enabled,
-    required this.highlighted,
     required this.sessionUri,
+    required this.showAskOnCall,
+    required this.compact,
     required this.onAnswer,
     required this.onConfirmInClaude,
+    required this.onBack,
+    required this.onNext,
   });
 
   final QuestionItem item;
+  final int number;
+  final int total;
   final RecordedAnswer? answer;
   final bool enabled;
-  final bool highlighted;
   final Uri? sessionUri;
+  final bool showAskOnCall;
+  final bool compact;
   final Future<void> Function(String answer) onAnswer;
   final void Function(Uri link) onConfirmInClaude;
+  final VoidCallback? onBack;
+  final VoidCallback onNext;
 
   @override
-  State<QuestionCard> createState() => _QuestionCardState();
+  State<_Step> createState() => _StepState();
 }
 
-class _QuestionCardState extends State<QuestionCard> {
+class _StepState extends State<_Step> {
   final _text = TextEditingController();
   bool _busy = false;
   String? _error;
@@ -138,14 +230,13 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<void> _send(String answer) async {
     final a = answer.trim();
-    if (a.isEmpty || _busy) return;
+    if (a.isEmpty || _busy || !widget.enabled) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       await widget.onAnswer(a);
-      if (mounted && widget.item.kind == QuestionKind.text) _text.clear();
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not send it. Try again.');
     } finally {
@@ -160,130 +251,313 @@ class _QuestionCardState extends State<QuestionCard> {
     final item = widget.item;
     final answer = widget.answer;
     final canAct = widget.enabled && !_busy;
+    final answered = answer != null && !item.isConfirm;
 
-    final children = <Widget>[
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            margin: const EdgeInsets.only(right: 10, top: 1),
-            decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(5)),
-            child: Text(item.id, style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
-          ),
-          Expanded(child: Text(item.text, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600))),
-          if (answer != null && !item.isConfirm) Icon(Icons.check_circle, size: 18, color: cs.primary),
-        ],
-      ),
-      const SizedBox(height: 10),
-    ];
-
+    final body = <Widget>[];
     switch (item.kind) {
       case QuestionKind.choice:
-        children.add(Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final o in item.options)
-              _OptionButton(
-                label: o == item.pick ? '$o (my pick)' : o,
-                selected: answer?.text == o,
-                onPressed: canAct ? () => _send(o) : null,
-              ),
-          ],
-        ));
-        if (item.defaultAnswer != null && answer == null) {
-          children.add(_Hint('If you skip this: ${item.defaultAnswer}'));
+        for (final o in item.options) {
+          body.add(_OptionRow(
+            label: o,
+            tag: o == item.pick ? 'my pick' : null,
+            compact: widget.compact,
+            selected: answer?.text == o,
+            onTap: canAct ? () => _send(o) : null,
+          ));
         }
+        if (widget.showAskOnCall) {
+          body.add(_OptionRow(
+            label: askOnCallAnswer,
+            muted: true,
+            icon: Icons.call_outlined,
+            selected: answer?.text == askOnCallAnswer,
+            onTap: canAct ? () => _send(askOnCallAnswer) : null,
+          ));
+        }
+        if (item.defaultAnswer != null && !answered) body.add(_Hint('If you skip this: ${item.defaultAnswer}'));
       case QuestionKind.text:
-        children.add(Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _text,
-                enabled: canAct,
-                minLines: 1,
-                maxLines: 3,
-                textInputAction: TextInputAction.send,
-                onSubmitted: _send,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: answer == null ? 'Type your answer' : 'Type a new answer',
+        body.add(Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: TextField(
+            controller: _text,
+            enabled: canAct,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onSubmitted: _send,
+            style: theme.textTheme.bodyLarge,
+            decoration: InputDecoration(
+              hintText: answered ? 'Type a new answer' : 'Type your answer',
+              filled: true,
+              fillColor: cs.surfaceContainerHigh,
+              contentPadding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide(color: cs.primary)),
+              suffixIcon: Padding(
+                padding: const EdgeInsets.all(5),
+                child: IconButton.filled(
+                  tooltip: 'Send',
+                  onPressed: canAct ? () => _send(_text.text) : null,
+                  icon: const Icon(Icons.arrow_upward, size: 20),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: canAct ? () => _send(_text.text) : null,
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-              child: const Text('Send'),
-            ),
-          ],
-        ));
-        if (item.defaultAnswer != null && answer == null) {
-          children.add(_Hint('If you skip this: ${item.defaultAnswer}'));
-        }
-      case QuestionKind.confirm:
-        final link = widget.sessionUri;
-        children.add(Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.tonalIcon(
-            onPressed: link == null ? null : () => widget.onConfirmInClaude(link),
-            icon: const Icon(Icons.open_in_new, size: 18),
-            label: const Text('Confirm in Claude'),
           ),
         ));
-        children.add(_Hint(link == null
+        if (widget.showAskOnCall) {
+          body.add(const SizedBox(height: 14));
+          body.add(_OptionRow(
+            label: askOnCallAnswer,
+            muted: true,
+            icon: Icons.call_outlined,
+            selected: answer?.text == askOnCallAnswer,
+            onTap: canAct ? () => _send(askOnCallAnswer) : null,
+          ));
+        }
+        if (item.defaultAnswer != null && !answered) body.add(_Hint('If you skip this: ${item.defaultAnswer}'));
+      case QuestionKind.confirm:
+        final link = widget.sessionUri;
+        body.add(Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              onPressed: link == null ? null : () => widget.onConfirmInClaude(link),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Confirm in Claude'),
+            ),
+          ),
+        ));
+        body.add(_Hint(link == null
             ? 'The session sent no link. Open it yourself and type your yes there.'
             : 'You type the yes in the Claude chat. Nothing is approved here.'));
     }
 
-    if (answer != null && !item.isConfirm) {
-      children.add(Padding(
-        padding: const EdgeInsets.only(top: 8),
+    if (answered && item.kind == QuestionKind.text) {
+      body.add(Padding(
+        padding: const EdgeInsets.only(top: 10),
         child: Text(
-          answer.spoken ? 'Answer: ${answer.text} (said on the call)' : 'Answer: ${answer.text}',
+          answer.spoken ? 'Your answer: ${answer.text} (said on the call)' : 'Your answer: ${answer.text}',
           style: theme.textTheme.bodyMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600),
         ),
       ));
+    } else if (answered && answer.spoken && item.kind == QuestionKind.choice) {
+      body.add(_Hint('Said on the call: ${answer.text}'));
     }
     if (_error != null) {
-      children.add(Padding(
+      body.add(Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: cs.error)),
       ));
     }
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: widget.highlighted ? cs.primaryContainer.withValues(alpha: 0.55) : cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: widget.highlighted ? cs.primary : cs.outlineVariant,
-          width: widget.highlighted ? 2 : 1,
+    final hasNext = answered || item.isConfirm;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                item.text,
+                style: (widget.compact ? theme.textTheme.titleMedium : theme.textTheme.titleLarge)?.copyWith(fontWeight: FontWeight.w600, height: 1.25),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Step ${widget.number}/${widget.total}',
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+          ],
         ),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+        const SizedBox(height: 8),
+        ...body,
+        if (widget.onBack != null || hasNext)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                if (widget.onBack != null)
+                  TextButton.icon(
+                    onPressed: widget.onBack,
+                    style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant, visualDensity: VisualDensity.compact),
+                    icon: const Icon(Icons.chevron_left, size: 20),
+                    label: const Text('Back'),
+                  ),
+                const Spacer(),
+                if (hasNext)
+                  TextButton.icon(
+                    onPressed: widget.onNext,
+                    style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant, visualDensity: VisualDensity.compact),
+                    iconAlignment: IconAlignment.end,
+                    icon: const Icon(Icons.chevron_right, size: 20),
+                    label: const Text('Next'),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
 
-class _OptionButton extends StatelessWidget {
-  const _OptionButton({required this.label, required this.selected, required this.onPressed});
+/// One option as a full-width row: plain text, a chevron on the right, a thin divider under it.
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.tag,
+    this.muted = false,
+    this.icon,
+    this.compact = false,
+  });
 
   final String label;
   final bool selected;
-  final VoidCallback? onPressed;
+  final VoidCallback? onTap;
+  final String? tag;
+  final bool muted;
+  final IconData? icon;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final style = ButtonStyle(minimumSize: WidgetStateProperty.all(const Size(0, 44)));
-    return selected
-        ? FilledButton(onPressed: onPressed, style: style, child: Text(label))
-        : OutlinedButton(onPressed: onPressed, style: style, child: Text(label));
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final color = selected ? cs.primary : (muted ? cs.onSurfaceVariant : cs.onSurface);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+        InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: compact ? 48 : 58),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 2, vertical: compact ? 6 : 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        if (icon != null) ...[Icon(icon, size: 18, color: color), const SizedBox(width: 10)],
+                        Flexible(
+                          child: Text(
+                            label,
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              color: color,
+                              fontSize: compact ? 16 : 17,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                        if (tag != null) ...[
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: cs.outline),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(tag!, style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(selected ? Icons.check : Icons.chevron_right, size: 22, color: selected ? cs.primary : cs.onSurfaceVariant),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// After the last step: every answer, with Change.
+class _Summary extends StatelessWidget {
+  const _Summary({
+    super.key,
+    required this.questions,
+    required this.answers,
+    required this.enabled,
+    required this.onChange,
+    required this.onConfirmInClaude,
+  });
+
+  final QuestionSet questions;
+  final Map<String, RecordedAnswer> answers;
+  final bool enabled;
+  final void Function(int step) onChange;
+  final void Function(Uri link) onConfirmInClaude;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final answerable = questions.answerable;
+    final done = answerable.where((i) => answers.containsKey(i.id)).length;
+    final link = questions.sessionUri;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Your answers', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600))),
+            Text('$done of ${answerable.length} answered', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < questions.items.length; i++) ...[
+          Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(questions.items[i].text, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                      const SizedBox(height: 2),
+                      if (questions.items[i].isConfirm)
+                        Text('Asked in the Claude chat', style: theme.textTheme.bodyLarge)
+                      else if (answers[questions.items[i].id] case final a?)
+                        Text(
+                          a.spoken ? '${a.text} (said on the call)' : a.text,
+                          style: theme.textTheme.bodyLarge?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+                        )
+                      else
+                        Text('Not answered', style: theme.textTheme.bodyLarge?.copyWith(color: cs.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                if (questions.items[i].isConfirm)
+                  OutlinedButton(
+                    onPressed: link == null ? null : () => onConfirmInClaude(link),
+                    child: const Text('Confirm in Claude'),
+                  )
+                else
+                  TextButton(
+                    onPressed: enabled ? () => onChange(i) : null,
+                    child: Text(answers.containsKey(questions.items[i].id) ? 'Change' : 'Answer'),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
   }
 }
 
