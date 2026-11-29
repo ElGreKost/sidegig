@@ -41,6 +41,8 @@ dependencies:
   livekit_client: 2.14.0
   # Glyphs for the iOS-style controls Flutter shows on iPhones.
   cupertino_icons: ^2.0.0
+  # Opens "Confirm in Claude" in the browser from the Android app (the web build opens a tab itself).
+  url_launcher: 6.3.3
 
 dev_dependencies:
   flutter_test:

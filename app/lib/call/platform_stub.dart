@@ -5,14 +5,24 @@
 import 'dart:io' show Platform;
 
 import 'package:livekit_client/livekit_client.dart' show Hardware, MediaDevice;
+import 'package:url_launcher/url_launcher.dart';
 
 import 'audio_output.dart';
 
 /// Whether the page may use the microphone. Browsers allow it only on https (and localhost).
 bool get isSecureContext => true;
 
-/// Opens [url] in a new tab, without handing the new page a way back to this one.
-void openInNewTab(String url) {}
+/// Opens [url] outside the app: the phone's browser (the web build opens a new tab instead). Never
+/// throws: a link that cannot open just does nothing.
+void openInNewTab(String url) {
+  try {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) return;
+    launchUrl(uri, mode: LaunchMode.externalApplication).then((_) {}, onError: (Object _) {});
+  } catch (_) {
+    // No browser to open it with.
+  }
+}
 
 CallAudio createCallAudio() => Platform.isAndroid ? AndroidCallAudio() : NoCallAudio();
 
