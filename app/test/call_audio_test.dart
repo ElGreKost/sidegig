@@ -251,6 +251,79 @@ void main() {
     });
   });
 
+  group('a call that never starts', () {
+    test('a limit refusal before the first word says the limit, and resets at 02:00 Athens', () async {
+      await call.start();
+      voice.last!.events.onDisconnect('This AI agent has reached its daily limit. (code 4300)');
+      await Future<void>.delayed(Duration.zero);
+      expect(call.phase, CallPhase.failed);
+      expect(call.error, "Today's call limit is used up. It resets at 02:00 Athens time.");
+      expect(call.failReason, isNull);
+    });
+
+    test('any other early close is "did not start", with the SDK reason kept as small text', () async {
+      await call.start();
+      voice.last!.events.onError('The line had a problem. websocket closed');
+      voice.last!.events.onDisconnect('agent closed the room');
+      await Future<void>.delayed(Duration.zero);
+      expect(call.phase, CallPhase.failed);
+      expect(call.error, "The call didn't start.");
+      expect(call.failReason, contains('agent closed the room'));
+    });
+
+    test('a close after Claude spoke is an ordinary end, and a hang-up before it is too', () async {
+      await call.start();
+      voice.last!.events.onAgentText!('Hi.', true);
+      voice.last!.events.onDisconnect('done');
+      await Future<void>.delayed(Duration.zero);
+      expect(call.phase, CallPhase.ended);
+      await call.start();
+      await call.hangUp();
+      expect(call.phase, CallPhase.ended);
+      expect(call.error, isNull);
+    });
+
+    testWidgets('the screen says it did not start, keeps the questions, and never claims anything was saved', (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final v = FakeVoice();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: CallPage(board: fakeBoard(FakeApi(firstText: _gigText())), gigId: 'g1', sessionFactory: v.call, audio: FakeAudio()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pump(const Duration(milliseconds: 100));
+      v.last!.events.onDisconnect('agent closed the room');
+      await tester.pumpAndSettle();
+      expect(find.text("The call didn't start."), findsWidgets);
+      expect(find.text('agent closed the room'), findsOneWidget);
+      expect(find.textContaining('What you said is saved'), findsNothing);
+      expect(find.text('Any words?'), findsOneWidget, reason: 'the question is still there to answer by tapping');
+      expect(find.text('Call again'), findsOneWidget);
+    });
+
+    testWidgets('a call that ended with nothing said does not say anything was saved', (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final v = FakeVoice();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: CallPage(board: fakeBoard(FakeApi(firstText: _gigText())), gigId: 'g1', sessionFactory: v.call, audio: FakeAudio()),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start'));
+      await tester.pump(const Duration(milliseconds: 100));
+      v.last!.events.onAgentText!('Hi.', true);
+      v.last!.events.onDisconnect('done');
+      await tester.pumpAndSettle();
+      expect(find.text('The call ended.'), findsOneWidget);
+      expect(find.textContaining('What you said is saved'), findsNothing);
+    });
+  });
+
   group('captions in the controller', () {
     test('a streaming line is replaced until it is final, and the same final twice shows once', () async {
       await call.start();

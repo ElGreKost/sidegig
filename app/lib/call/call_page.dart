@@ -366,8 +366,10 @@ class _StatusLines extends StatelessWidget {
         CallPhase.ready => 'Not started. Tap Start to talk, or tap your answers.',
         CallPhase.connecting => 'Connecting...',
         CallPhase.live => controller.muted ? 'You are muted.' : 'On the call.',
-        CallPhase.ended => 'The call ended. What you said is saved in the conversation.',
-        CallPhase.failed => 'The call did not start.',
+        CallPhase.ended => controller.spoken.isEmpty
+            ? 'The call ended.'
+            : 'The call ended. What you said is saved in the conversation.',
+        CallPhase.failed => "The call didn't start.",
       };
 
   @override
@@ -382,6 +384,7 @@ class _StatusLines extends StatelessWidget {
         Text("Your browser is holding Claude's voice back.", style: muted, textAlign: TextAlign.center),
       if (c.error != null)
         Text(c.error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error), textAlign: TextAlign.center),
+      if (c.failReason != null) Text(c.failReason!, style: theme.textTheme.bodySmall?.copyWith(color: Colors.white38, fontSize: 11), textAlign: TextAlign.center),
       if (!isSecureContext && !c.busy)
         Text(
           'This page is not on https, so the browser may refuse the microphone. Tapping your answers still works.',

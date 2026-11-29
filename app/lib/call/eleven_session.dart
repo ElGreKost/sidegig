@@ -52,7 +52,7 @@ class ElevenSession implements VoiceSession {
         onTentativeAgentResponse: ({required response}) => events.onAgentText?.call(response, false),
         onTentativeUserTranscript: ({required transcript, required eventId}) => events.onUserText?.call(transcript, false),
         onUserTranscript: ({required transcript, required eventId}) => events.onUserText?.call(transcript, true),
-        onDisconnect: (_) => events.onDisconnect(),
+        onDisconnect: (d) => events.onDisconnect(d.code == null ? d.reason : '${d.reason} (code ${d.code})'),
         onError: (message, [context]) => events.onError('The line had a problem. $message'),
       ),
     );

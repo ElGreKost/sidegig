@@ -45,7 +45,9 @@ class VoiceEvents {
 
   /// The platform's voice activity score for the person, 0 to 1 (a second signal for the wave).
   final void Function(double score)? onVad;
-  final void Function() onDisconnect;
+
+  /// The line closed. [reason] is what the SDK says, when it says anything.
+  final void Function([String? reason]) onDisconnect;
   final void Function(String message) onError;
 }
 
@@ -134,6 +136,10 @@ class VoiceCallController extends ChangeNotifier {
     // play sound for this page.
     audio.unlock();
     _finished = false;
+    _agentHeard = false;
+    _hangingUp = false;
+    _problem = null;
+    failReason = null;
     captions.clear();
     _blockedChecks = 0;
     agentAudio = AgentAudio.none;
@@ -147,9 +153,15 @@ class VoiceCallController extends ChangeNotifier {
       final session = _factory(
         VoiceTools(showQuestion, recordAnswer),
         VoiceEvents(
-          onSpeaking: (s) => _set(() => agentSpeaking = s),
-          onDisconnect: () => _ended(),
-          onError: (m) => _set(() => error = m),
+          onSpeaking: (s) {
+            if (s) _agentHeard = true;
+            _set(() => agentSpeaking = s);
+          },
+          onDisconnect: ([reason]) => _ended(reason: reason),
+          onError: (m) {
+            _problem = m;
+            _set(() => error = m);
+          },
           onAgentText: (t, f) => _caption(true, t, f),
           onUserText: (t, f) => _caption(false, t, f),
           onVad: (v) {
@@ -167,10 +179,8 @@ class VoiceCallController extends ChangeNotifier {
       _audioTimer = Timer.periodic(const Duration(milliseconds: 600), (_) => _checkAudio());
     } catch (e) {
       _session = null;
-      _set(() {
-        phase = CallPhase.failed;
-        error = _reason(e);
-      });
+      _stopAudio();
+      _fail(e.toString(), fallback: _reason(e));
     }
   }
 
@@ -229,6 +239,7 @@ class VoiceCallController extends ChangeNotifier {
   void _caption(bool claude, String text, bool isFinal) {
     final t = text.trim();
     if (t.isEmpty) return;
+    if (claude) _agentHeard = true;
     _set(() {
       final last = captions.isEmpty ? null : captions.last;
       if (last != null && last.fromClaude == claude && last.live) {
@@ -246,6 +257,7 @@ class VoiceCallController extends ChangeNotifier {
   Future<void> hangUp() async {
     final s = _session;
     if (s == null) return;
+    _hangingUp = true;
     try {
       await s.end();
     } catch (_) {
@@ -272,6 +284,7 @@ class VoiceCallController extends ChangeNotifier {
   String? showQuestion(String id) {
     final item = questions.item(id);
     if (item == null) return 'no question $id';
+    _agentHeard = true; // the agent is on the line and working
     _set(() {
       highlightId = id;
       highlightTick++;
@@ -283,6 +296,7 @@ class VoiceCallController extends ChangeNotifier {
   String? recordAnswer(String id, String answer) {
     final item = questions.item(id);
     if (item == null) return 'no question $id';
+    _agentHeard = true; // the agent is on the line and working
     if (item.isConfirm) return 'confirm items are never answered on the call; the session asks in the Claude chat';
     final text = cleanAnswer(answer);
     if (text.isEmpty) return 'empty answer';
@@ -314,8 +328,37 @@ class VoiceCallController extends ChangeNotifier {
     audio.stopMeters();
   }
 
-  Future<void> _ended() async {
+  /// The call never started: the line closed (or failed) before Claude said or did anything, and the
+  /// person did not hang up. Says so, with the reason the SDK gave.
+  void _fail(String raw, {String? fallback}) {
+    final text = raw.trim();
+    final limit = RegExp(r'daily limit|call limit|limit|quota|\b4300\b|too many', caseSensitive: false).hasMatch(text);
+    _set(() {
+      phase = CallPhase.failed;
+      agentSpeaking = false;
+      if (limit) {
+        error = "Today's call limit is used up. It resets at 02:00 Athens time.";
+        failReason = null;
+      } else {
+        error = fallback ?? "The call didn't start.";
+        failReason = text.isEmpty || text == error ? null : (text.length > 300 ? text.substring(0, 300) : text);
+      }
+    });
+  }
+
+  /// The most recent problem the SDK reported on the line, raw.
+  String? _problem;
+  bool _agentHeard = false;
+  bool _hangingUp = false;
+
+  /// For a call that never started: the SDK's own words, for small text under the message.
+  String? failReason;
+
+  Future<void> _ended({String? reason}) async {
     _stopAudio();
+    if (!_agentHeard && !_hangingUp && phase != CallPhase.failed && phase != CallPhase.ended) {
+      _fail([?reason, ?_problem].join(' ').trim(), fallback: "The call didn't start.");
+    }
     if (phase != CallPhase.failed) _set(() => phase = CallPhase.ended);
     _set(() => agentSpeaking = false);
     await finish();
