@@ -577,10 +577,14 @@ class CountBadge extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
       padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
       decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(9)),
-      child: Text('$count',
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700, fontSize: 11, height: 1.1)),
+      // Center with factors of 1 keeps the badge as small as its number: an aligned Container fills the row.
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text('$count',
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700, fontSize: 11, height: 1.1)),
+      ),
     );
   }
 }
