@@ -26,21 +26,6 @@ import '../thread_questions.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-/// The thread as a page of its own, for phones.
-class ThreadPage extends StatelessWidget {
-  const ThreadPage({super.key, required this.board, required this.gigId});
-
-  final Board board;
-  final String gigId;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: SafeArea(
-          child: ThreadView(board: board, gigId: gigId, leading: const BackButton()),
-        ),
-      );
-}
-
 /// Messages from one sender less than this far apart share one header.
 const _groupGap = Duration(minutes: 5);
 

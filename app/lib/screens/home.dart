@@ -1,21 +1,24 @@
-// The signed-in shell, laid out like a team chat. Wide screens (900 px and up) show the sidebar, the
-// conversation list and the open thread side by side. On phones the sidebar is the home screen; a
-// destination opens its list as a page, and a conversation opens as a page on top of that.
-// Ctrl+K (Cmd+K) or the search button opens the quick switcher.
+// The signed-in shell, laid out like Teams. Wide screens (900 px and up) show an icon rail (Activity,
+// Chat, Groups, You), one list column and the open thread side by side. On phones the same four tabs sit
+// in a bottom bar and a chat opens as a page. Ctrl+K (Cmd+K) or the search field opens the quick switcher.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../board.dart';
 import '../call/call_page.dart';
+import '../chats.dart';
 import '../deep_link.dart';
 import '../models.dart';
+import '../pins.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'gig_list.dart';
+import 'activity.dart';
+import 'chat_list.dart';
+import 'chat_thread.dart';
+import 'nav.dart';
 import 'new_conversation.dart';
-import 'sidebar.dart';
-import 'thread.dart';
+import 'you.dart';
 
 const double _wideBreakpoint = 900;
 
@@ -32,7 +35,8 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  Dest _dest = Dest.all;
+  final _pins = PinStore();
+  HomeTab _tab = HomeTab.chat;
   String? _selectedGigId;
   bool _wide = false;
 
@@ -41,8 +45,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    // Open on what needs the person, when something does.
-    if (board.inbox.toAnswer.isNotEmpty) _dest = Dest.needsYou;
+    _pins.load();
     // A link to a gig (`#/gig/<id>`, `#/gig/<id>/call`) opens it once the first frame is up.
     final link = takeLaunchLink();
     if (link != null) {
@@ -58,21 +61,32 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void _open(String gigId) {
+  @override
+  void dispose() {
+    _pins.dispose();
+    super.dispose();
+  }
+
+  /// Opens a gig's chat: beside the list on wide screens, as a page on phones. [toChat] also moves a
+  /// wide layout from Activity to the Chat tab.
+  void _open(String gigId, {bool toChat = false}) {
     if (_wide) {
-      setState(() => _selectedGigId = gigId);
+      setState(() {
+        _selectedGigId = gigId;
+        if (toChat && _tab != HomeTab.groups) _tab = HomeTab.chat;
+      });
     } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ThreadPage(board: board, gigId: gigId)));
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatThreadPage(board: board, gigId: gigId)));
     }
   }
 
-  void _go(Dest d) {
-    if (_wide) {
-      setState(() => _dest = d);
+  void _openEntry(ChatEntry e) {
+    final g = e.openGig;
+    if (g != null) {
+      _open(g.id);
     } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => _ListPage(board: board, dest: d, onNew: _newConversation),
-      ));
+      // A group nobody has written to yet: the only thing to do is to start a message.
+      _newConversation(e.key);
     }
   }
 
@@ -97,6 +111,31 @@ class _HomeShellState extends State<HomeShell> {
     if (id != null && mounted) _open(id);
   }
 
+  Map<HomeTab, int> _badges() {
+    final needs = needsYouGigs(board.inbox);
+    final entries = chatsFor(board).where((e) => e.needsYou).length;
+    return {HomeTab.activity: needs.length, HomeTab.chat: entries};
+  }
+
+  Widget _pane(HomeTab t) => switch (t) {
+        HomeTab.activity => ActivityPane(
+            board: board,
+            selectedGigId: _selectedGigId,
+            onOpen: (id) => _open(id, toChat: true),
+          ),
+        HomeTab.chat || HomeTab.groups => ChatListPane(
+            board: board,
+            pins: _pins,
+            selectedGigId: _selectedGigId,
+            onlyGroups: t == HomeTab.groups,
+            showShortcut: _wide,
+            onOpen: _openEntry,
+            onNew: _newConversation,
+            onSearch: _search,
+          ),
+        HomeTab.you => YouPane(board: board, onSignOut: widget.onSignOut),
+      };
+
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
@@ -116,96 +155,54 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildWide(double width) {
     final cs = Theme.of(context).colorScheme;
-    final sidebarWidth = width >= 1200 ? 272.0 : 240.0;
-    final listWidth = width >= 1200 ? 380.0 : 330.0;
+    final listWidth = width >= 1200 ? 380.0 : 340.0;
     final id = _selectedGigId;
     return Scaffold(
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            width: sidebarWidth,
-            child: Sidebar(
-              board: board,
-              dest: _dest,
-              onDest: _go,
-              onNew: _newConversation,
-              onSearch: _search,
-              onSignOut: widget.onSignOut,
+          ListenableBuilder(
+            listenable: board,
+            builder: (context, _) => NavRail(
+              tab: _tab,
+              onTab: (t) => setState(() => _tab = t),
+              badges: _badges(),
+              live: board.live,
             ),
           ),
-          SizedBox(
-            width: listWidth,
-            child: GigListPane(
-              board: board,
-              dest: _dest,
-              selectedId: id,
-              onOpen: _open,
-              onNew: _newConversation,
+          if (_tab == HomeTab.you)
+            Expanded(child: _pane(HomeTab.you))
+          else ...[
+            SizedBox(width: listWidth, child: _pane(_tab)),
+            VerticalDivider(width: 1, color: cs.outlineVariant),
+            Expanded(
+              child: id == null
+                  ? const EmptyState(
+                      icon: Icons.forum_outlined,
+                      title: 'Pick a conversation',
+                      body: 'Choose one from the list to read it and join in, or start a new one with the pencil.',
+                    )
+                  : ChatThread(board: board, gigId: id, onPick: (g) => setState(() => _selectedGigId = g)),
             ),
-          ),
-          VerticalDivider(width: 1, color: cs.outlineVariant),
-          Expanded(
-            child: id == null
-                ? const EmptyState(
-                    icon: Icons.forum_outlined,
-                    title: 'Pick a conversation',
-                    body: 'Choose one from the list to read it and join in, or start a new one with the pencil.',
-                  )
-                : ThreadView(key: ValueKey(id), board: board, gigId: id),
-          ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildNarrow() {
-    final shell = Shell.of(context);
     return Scaffold(
-      backgroundColor: shell.sidebar,
-      body: Sidebar(
-        board: board,
-        dest: null,
-        phone: true,
-        onDest: _go,
-        onNew: _newConversation,
-        onSearch: _search,
-        onSignOut: widget.onSignOut,
-      ),
-    );
-  }
-}
-
-/// One destination's list as a page of its own, for phones.
-class _ListPage extends StatelessWidget {
-  const _ListPage({required this.board, required this.dest, required this.onNew});
-
-  final Board board;
-  final Dest dest;
-  final Future<void> Function([String? to]) onNew;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Shell.of(context).pane,
       body: SafeArea(
         bottom: false,
-        child: GigListPane(
-          board: board,
-          dest: dest,
-          leading: const BackButton(),
-          onOpen: (id) => Navigator.of(context)
-              .push(MaterialPageRoute<void>(builder: (_) => ThreadPage(board: board, gigId: id))),
-          onNew: (to) => onNew(to),
+        child: IndexedStack(
+          index: _tab.index,
+          children: [for (final t in HomeTab.values) _pane(t)],
         ),
       ),
-      floatingActionButton: dest.kind == DestKind.agent || dest.kind == DestKind.group
-          ? null
-          : FloatingActionButton(
-              onPressed: () => onNew(),
-              tooltip: 'New conversation',
-              child: const Icon(Icons.edit_square),
-            ),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: board,
+        builder: (context, _) => NavBar(tab: _tab, onTab: (t) => setState(() => _tab = t), badges: _badges()),
+      ),
     );
   }
 }

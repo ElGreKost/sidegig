@@ -118,12 +118,14 @@ class BrandMark extends StatelessWidget {
   }
 }
 
-/// A rounded-square avatar with initials, coloured the same for the same id everywhere.
+/// A rounded-square avatar with initials, coloured the same for the same id everywhere. [round] makes
+/// it a circle (people; agents stay rounded squares).
 class Avatar extends StatelessWidget {
-  const Avatar(this.id, {super.key, this.size = 36, this.label, this.ring});
+  const Avatar(this.id, {super.key, this.size = 36, this.label, this.ring, this.round = false});
 
   final String id;
   final double size;
+  final bool round;
 
   /// The name the initials come from (defaults to [id]).
   final String? label;
@@ -148,7 +150,7 @@ class Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = BorderRadius.circular(size * 0.24);
+    final r = BorderRadius.circular(round ? size / 2 : size * 0.24);
     final box = Container(
       width: size,
       height: size,
@@ -168,8 +170,41 @@ class Avatar extends StatelessWidget {
     if (ring == null) return box;
     return Container(
       padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(color: ring, borderRadius: BorderRadius.circular(size * 0.24 + 2)),
+      decoration: BoxDecoration(color: ring, borderRadius: BorderRadius.circular(round ? size / 2 + 2 : size * 0.24 + 2)),
       child: box,
+    );
+  }
+}
+
+/// A group's avatar: two overlapping circles, in the group's colours.
+class GroupAvatar extends StatelessWidget {
+  const GroupAvatar(this.id, {super.key, this.size = 36, this.ground});
+
+  final String id;
+  final double size;
+
+  /// The colour behind the avatar, so the circles keep a clean edge where they overlap.
+  final Color? ground;
+
+  @override
+  Widget build(BuildContext context) {
+    final edge = ground ?? Theme.of(context).colorScheme.surface;
+    final d = size * 0.66;
+    Widget dot(Color c) => Container(
+          width: d,
+          height: d,
+          decoration: BoxDecoration(color: c, shape: BoxShape.circle, border: Border.all(color: edge, width: 1.5)),
+        );
+    final base = Avatar.colorFor(id);
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        children: [
+          Positioned(left: 0, top: 0, child: dot(base.withValues(alpha: 0.45))),
+          Positioned(right: 0, bottom: 0, child: dot(base)),
+        ],
+      ),
     );
   }
 }
@@ -252,114 +287,6 @@ class RouteLine extends StatelessWidget {
 
 /// The other side of a gig for the person looking at it: who they are talking to.
 String counterpart(Gig g, Me me) => me.owns(g.asker) ? (g.toAgent.isEmpty ? g.asker : g.toAgent) : g.asker;
-
-/// One conversation in a list: avatar, title, time, who it is between, status. Bold while unread.
-class GigRow extends StatefulWidget {
-  const GigRow({
-    super.key,
-    required this.gig,
-    required this.board,
-    required this.onTap,
-    this.selected = false,
-  });
-
-  final Gig gig;
-  final Board board;
-  final VoidCallback onTap;
-  final bool selected;
-
-  @override
-  State<GigRow> createState() => _GigRowState();
-}
-
-class _GigRowState extends State<GigRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final shell = Shell.of(context);
-    final g = widget.gig;
-    final unread = widget.board.isUnread(g.id) && !widget.selected;
-    final other = counterpart(g, widget.board.me);
-    final bg = widget.selected ? shell.selectedRow : (_hover ? shell.hover : Colors.transparent);
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: bg,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(8),
-          hoverColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Avatar(other, size: 34),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              g.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: unread ? FontWeight.w700 : FontWeight.w600,
-                                color: unread || widget.selected ? cs.onSurface : cs.onSurface.withValues(alpha: 0.88),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 1),
-                            child: Text(
-                              listTime(g.updatedAt),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: unread ? cs.primary : cs.onSurfaceVariant,
-                                fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Row(
-                        children: [
-                          Expanded(child: RouteLine(from: g.asker, to: g.toAgent)),
-                          const SizedBox(width: 8),
-                          StatusPill(g.status),
-                          if (unread) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(color: shell.badge, shape: BoxShape.circle),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// A small heading over a group of rows: "TO ANSWER  3".
 class SectionLabel extends StatelessWidget {
