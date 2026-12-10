@@ -192,7 +192,7 @@ void main() {
 
   test('greeting names the gig title and never lets a brace through', () {
     expect(greeting('Launch details'),
-        "Hi Kostis, it's your Claude session at GrowApps. I'm calling about: Launch details. Is now a good time?");
+        "Hi Kostis, it's your Claude session. I'm calling about: Launch details. Is now a good time?");
     expect(greeting(''), contains('I have a few questions.'));
     expect(greeting('Use {{name}} now'), isNot(contains('{')));
     expect(greeting('x' * 300).length, lessThan(260));

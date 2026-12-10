@@ -263,7 +263,7 @@ Map<String, String> agendaVariables(QuestionSet set) {
 String greeting(String title) {
   final t = cleanAnswer(title).replaceAll('{', '(').replaceAll('}', ')');
   final short = t.length > 120 ? '${t.substring(0, 120).trim()}...' : t;
-  return "Hi Kostis, it's your Claude session at GrowApps. "
+  return "Hi Kostis, it's your Claude session. "
       "${short.isEmpty ? 'I have a few questions.' : 'I\'m calling about: $short.'} Is now a good time?";
 }
 
