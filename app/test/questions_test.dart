@@ -182,6 +182,14 @@ void main() {
     expect(note, contains('q3 (confirm)'));
   });
 
+  test('agendaNote for a call with no items says it is an open conversation', () {
+    final note = agendaNote({'agenda_title': 'Call with Claude, 18:54', 'agenda': ''});
+    expect(note, contains('Open conversation'));
+    expect(note, contains('Call with Claude, 18:54'));
+    expect(note, contains('There are no questions'));
+    expect(note, isNot(contains('Items:')));
+  });
+
   test('greeting names the gig title and never lets a brace through', () {
     expect(greeting('Launch details'),
         "Hi Kostis, it's your Claude session at GrowApps. I'm calling about: Launch details. Is now a good time?");

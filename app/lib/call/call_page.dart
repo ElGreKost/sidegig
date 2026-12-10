@@ -111,14 +111,14 @@ class _CallPageState extends State<CallPage> {
         _thread = t;
         _error = null;
         final q = questionsOf(t);
-        if (q != null && _call == null) {
-          _call = VoiceCallController(
-            questions: q.questions,
-            sessionFactory: widget.sessionFactory,
-            writeAnswers: _writeSpoken,
-            audio: widget.audio,
-          )..addListener(_onCall);
-        }
+        // No questions block: an open conversation, with the captions as the whole screen.
+        _call ??= VoiceCallController(
+          questions: q?.questions ?? QuestionSet(title: t.meta.title, call: true, sessionLink: '', items: const []),
+          sessionFactory: widget.sessionFactory,
+          writeAnswers: _writeSpoken,
+          audio: widget.audio,
+          callerName: board.me.name.isNotEmpty ? board.me.name : 'Caller',
+        )..addListener(_onCall);
         // What the server shows now covers what was only pending.
         _pending.removeWhere((id, a) => q?.answers[id] == a);
       });
@@ -199,18 +199,12 @@ class _CallPageState extends State<CallPage> {
                 ),
               );
             }
-            if (q == null || call == null) {
-              return SafeArea(
-                child: Column(
-                  children: [
-                    _TopBar(onBack: () => Navigator.of(context).maybePop()),
-                    const Expanded(child: EmptyState(icon: Icons.help_outline, title: 'This conversation has no questions')),
-                  ],
-                ),
-              );
-            }
+            if (call == null) return const SafeArea(child: Spinner());
+            final open = call.isOpen;
             final enabled = !t.meta.isClosed && writeModeFor(board, t, defaultSpeaker(board, t)) != WriteMode.none;
-            Widget cardsFor({required bool compact}) => QuestionCards(
+            Widget cardsFor({required bool compact}) => q == null
+                ? const SizedBox.shrink()
+                : QuestionCards(
                   questions: q.questions,
                   answers: _answers(q),
                   enabled: enabled,
@@ -222,6 +216,9 @@ class _CallPageState extends State<CallPage> {
                   onAnswer: _answer,
                   onConfirmInClaude: _confirmInClaude,
                 );
+            // An open call shows the captions from the start to after the end (they are what was said);
+            // a questions call shows them only while it runs, and the cards the rest of the time.
+            final showCaptions = call.busy || (open && call.captions.isNotEmpty);
             return Stack(
               children: [
                 SafeArea(
@@ -237,12 +234,13 @@ class _CallPageState extends State<CallPage> {
                             menu: _Menu(
                               call: call,
                               sheetOpen: _sheetOpen,
+                              hasQuestions: !open,
                               onToggleSheet: () => setState(() => _sheetOpen = !_sheetOpen),
                             ),
                           ),
                           _StatusLines(controller: call),
                           Expanded(
-                            child: call.busy
+                            child: showCaptions
                                 ? Stack(
                                     children: [
                                       Positioned.fill(child: _Captions(controller: call)),
@@ -260,13 +258,15 @@ class _CallPageState extends State<CallPage> {
                                         ),
                                     ],
                                   )
-                                : SingleChildScrollView(
+                                : open
+                                    ? _OpenReady(title: t.meta.title)
+                                    : SingleChildScrollView(
                                     padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.stretch,
                                       children: [
                                         Text(
-                                          q.questions.title.isNotEmpty ? q.questions.title : 'Talk it through',
+                                          q!.questions.title.isNotEmpty ? q.questions.title : 'Talk it through',
                                           style: theme.textTheme.headlineMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
                                         ),
                                         const SizedBox(height: 20),
@@ -275,7 +275,7 @@ class _CallPageState extends State<CallPage> {
                                     ),
                                   ),
                           ),
-                          if (call.busy) _QuestionSheet(open: _sheetOpen, onToggle: () => setState(() => _sheetOpen = !_sheetOpen), child: cardsFor(compact: true)),
+                          if (call.busy && !open) _QuestionSheet(open: _sheetOpen, onToggle: () => setState(() => _sheetOpen = !_sheetOpen), child: cardsFor(compact: true)),
                           const SizedBox(height: _controlsHeight),
                         ],
                       ),
@@ -313,6 +313,38 @@ class _CallPageState extends State<CallPage> {
   }
 }
 
+/// Before an open call: just who is on the other end and what to press. No cards.
+class _OpenReady extends StatelessWidget {
+  const _OpenReady({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.call, size: 40, color: Colors.white54),
+            const SizedBox(height: 16),
+            Text(
+              title.isNotEmpty ? title : 'Talk it through',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text('Press Start and talk. What is said is saved in this conversation when you hang up.',
+                textAlign: TextAlign.center, style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white60)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _TopBar extends StatelessWidget {
   const _TopBar({required this.onBack, this.onOutput, this.menu});
 
@@ -335,10 +367,13 @@ class _TopBar extends StatelessWidget {
 }
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.call, required this.sheetOpen, required this.onToggleSheet});
+  const _Menu({required this.call, required this.sheetOpen, required this.hasQuestions, required this.onToggleSheet});
 
   final VoiceCallController call;
   final bool sheetOpen;
+
+  /// An open conversation has no question to show or hide.
+  final bool hasQuestions;
   final VoidCallback onToggleSheet;
 
   @override
@@ -351,7 +386,7 @@ class _Menu extends StatelessWidget {
         },
         itemBuilder: (_) => [
           if (call.live) const PopupMenuItem(value: 'hear', child: Text('Play Claude again')),
-          if (call.busy) PopupMenuItem(value: 'sheet', child: Text(sheetOpen ? 'Hide the question' : 'Show the question')),
+          if (call.busy && hasQuestions) PopupMenuItem(value: 'sheet', child: Text(sheetOpen ? 'Hide the question' : 'Show the question')),
           if (!call.busy) const PopupMenuItem(enabled: false, child: Text('Nothing to change before the call')),
         ],
       );
@@ -364,12 +399,14 @@ class _StatusLines extends StatelessWidget {
   final VoiceCallController controller;
 
   String get _status => switch (controller.phase) {
-        CallPhase.ready => 'Not started. Tap Start to talk, or tap your answers.',
+        CallPhase.ready => controller.isOpen ? 'Not started. Tap Start to talk to Claude.' : 'Not started. Tap Start to talk, or tap your answers.',
         CallPhase.connecting => 'Connecting...',
         CallPhase.live => controller.muted ? 'You are muted.' : 'On the call.',
-        CallPhase.ended => controller.spoken.isEmpty
+        CallPhase.ended => (controller.isOpen ? controller.captions.isEmpty : controller.spoken.isEmpty)
             ? 'The call ended.'
-            : 'The call ended. What you said is saved in the conversation.',
+            : controller.isOpen
+                ? 'The call ended. What was said is saved in the conversation.'
+                : 'The call ended. What you said is saved in the conversation.',
         CallPhase.failed => "The call didn't start.",
       };
 
@@ -388,7 +425,9 @@ class _StatusLines extends StatelessWidget {
       if (c.failReason != null) Text(c.failReason!, style: theme.textTheme.bodySmall?.copyWith(color: Colors.white38, fontSize: 11), textAlign: TextAlign.center),
       if (!isSecureContext && !c.busy)
         Text(
-          'This page is not on https, so the browser may refuse the microphone. Tapping your answers still works.',
+          c.isOpen
+              ? 'This page is not on https, so the browser may refuse the microphone.'
+              : 'This page is not on https, so the browser may refuse the microphone. Tapping your answers still works.',
           style: muted,
           textAlign: TextAlign.center,
         ),
@@ -545,8 +584,8 @@ class _CaptionsState extends State<_Captions> {
     }
     final words = c.text.split(' ').length;
     final ms = _ticks * _tickMs;
-    // Claude has stopped talking: the rest is already said.
-    if (!widget.controller.agentSpeaking && ms > 1500) return words;
+    // The call is over, or Claude has stopped talking: the rest is already said.
+    if (!widget.controller.busy || (!widget.controller.agentSpeaking && ms > 1500)) return words;
     return (ms / _msPerWord).floor() + 1;
   }
 

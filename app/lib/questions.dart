@@ -269,5 +269,13 @@ String greeting(String title) {
 
 /// The note the app sends the agent right after the call connects, so it knows the items. (The agent's
 /// prompt cannot read dynamic variables: the platform fails a call that names one it was not given.)
-String agendaNote(Map<String, String> variables) =>
-    'Agenda from the SideGig app. Title: ${variables['agenda_title'] ?? ''}.\nItems:\n${variables['agenda'] ?? ''}';
+String agendaNote(Map<String, String> variables) {
+  final title = variables['agenda_title'] ?? '';
+  final items = (variables['agenda'] ?? '').trim();
+  // No items: an open conversation that the person started with the Call Claude button.
+  if (items.isEmpty) {
+    return 'Open conversation from the SideGig app, started by the person with the Call button. Title: $title.\n'
+        'There are no questions: listen to what they want to talk about.';
+  }
+  return 'Agenda from the SideGig app. Title: $title.\nItems:\n$items';
+}

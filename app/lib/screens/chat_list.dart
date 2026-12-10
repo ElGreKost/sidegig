@@ -5,6 +5,8 @@
 import 'package:flutter/material.dart';
 
 import '../board.dart';
+import '../call/eleven_session.dart' show voiceEnabled;
+import '../call/start_call.dart' show callLabel;
 import '../chats.dart';
 import '../pins.dart';
 import '../theme.dart';
@@ -18,6 +20,8 @@ class ChatListPane extends StatefulWidget {
     required this.onOpen,
     required this.onNew,
     required this.onSearch,
+    this.onCall,
+    this.callBusy = false,
     this.selectedGigId,
     this.onlyGroups = false,
     this.showShortcut = true,
@@ -32,6 +36,12 @@ class ChatListPane extends StatefulWidget {
   /// Starts a new conversation, to this recipient when given.
   final ValueChanged<String?> onNew;
   final VoidCallback onSearch;
+
+  /// The Call Claude button in the top bar (shown only when this build has a voice line).
+  final VoidCallback? onCall;
+
+  /// The call gig is being posted: the button waits.
+  final bool callBusy;
   final String? selectedGigId;
 
   /// The Groups tab: only the board's groups.
@@ -104,6 +114,18 @@ class _ChatListPaneState extends State<ChatListPane> {
       child: Row(
         children: [
           Expanded(child: Text(widget.onlyGroups ? 'Groups' : 'Chat', style: theme.textTheme.titleLarge)),
+          if (voiceEnabled && widget.onCall != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.tonalIcon(
+                onPressed: widget.callBusy ? null : widget.onCall,
+                icon: widget.callBusy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.call, size: 18),
+                label: const Text(callLabel),
+                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+              ),
+            ),
           IconButton(
             tooltip: 'New conversation',
             onPressed: () => widget.onNew(null),

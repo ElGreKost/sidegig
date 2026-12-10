@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import '../questions.dart';
 import 'audio_output.dart';
 import 'platform.dart' show createCallAudio;
+import 'transcript.dart';
 
 enum CallPhase { ready, connecting, live, ended, failed }
 
@@ -62,7 +63,8 @@ class VoiceTools {
   final String? Function(String id, String answer) recordAnswer;
 }
 
-/// Writes the final answer lines of a call into the thread.
+/// Writes the lines a call leaves behind into the thread: the spoken answers of a questions call, or
+/// the transcript block of an open conversation.
 typedef WriteAnswers = Future<void> Function(List<String> lines);
 
 /// One line of the live captions: Claude's words or the person's.
@@ -83,9 +85,17 @@ class VoiceCallController extends ChangeNotifier {
     required VoiceSessionFactory sessionFactory,
     required WriteAnswers writeAnswers,
     CallAudio? audio,
+    this.callerName = 'Caller',
   })  : _factory = sessionFactory,
         _write = writeAnswers,
         audio = audio ?? createCallAudio();
+
+  /// How the person is named in the transcript of an open conversation.
+  final String callerName;
+
+  /// A call with no question cards: an open conversation. The captions are the whole screen and the
+  /// transcript goes into the thread when it ends.
+  bool get isOpen => questions.items.isEmpty;
 
   /// The browser's audio: unlocked inside the Start tap, checked while the call runs.
   final CallAudio audio;
@@ -107,8 +117,11 @@ class VoiceCallController extends ChangeNotifier {
   /// Answers heard on the call, by question id, in the order they were given.
   final Map<String, String> spoken = {};
 
-  /// The captions of this call, oldest first.
+  /// The captions of this call, oldest first (the last 40, for the screen).
   final List<Caption> captions = [];
+
+  /// Every line of this call, oldest first, with no cap: what the transcript is made from.
+  final List<Caption> _heard = [];
 
   /// Whether the agent's voice is playing. [audioBlocked] turns true when the browser keeps it paused
   /// for two checks in a row: then the screen shows "Tap to hear Claude".
@@ -141,6 +154,7 @@ class VoiceCallController extends ChangeNotifier {
     _problem = null;
     failReason = null;
     captions.clear();
+    _heard.clear();
     _blockedChecks = 0;
     agentAudio = AgentAudio.none;
     _set(() {
@@ -248,7 +262,9 @@ class VoiceCallController extends ChangeNotifier {
       } else if (last != null && last.fromClaude == claude && isFinal && last.text == t) {
         // The same final line again (two events carry it): nothing new to show.
       } else {
-        captions.add(Caption(claude, t, live: !isFinal));
+        final line = Caption(claude, t, live: !isFinal);
+        captions.add(line);
+        _heard.add(line);
       }
       if (captions.length > 40) captions.removeAt(0);
     });
@@ -364,17 +380,27 @@ class VoiceCallController extends ChangeNotifier {
     await finish();
   }
 
-  /// Writes the spoken answers into the thread, once per call.
+  /// Writes what the call left behind into the thread, once per call: the spoken answers of a
+  /// questions call, or the whole spoken exchange of an open conversation as one transcript block.
   Future<void> finish() async {
     if (_finished) return;
     _finished = true;
     _session = null;
-    if (spoken.isEmpty) return;
-    final lines = [for (final e in spoken.entries) answerLine(e.key, e.value, spoken: true)];
+    final List<String> lines;
+    if (isOpen) {
+      final block = transcriptBlock([for (final c in _heard) (fromClaude: c.fromClaude, text: c.text)], callerName);
+      if (block == null) return;
+      lines = [block];
+    } else {
+      if (spoken.isEmpty) return;
+      lines = [for (final e in spoken.entries) answerLine(e.key, e.value, spoken: true)];
+    }
     try {
       await _write(lines);
     } catch (e) {
-      _set(() => error = 'The spoken answers could not be saved. Tap them on the cards instead.');
+      _set(() => error = isOpen
+          ? 'The call could not be saved in the conversation.'
+          : 'The spoken answers could not be saved. Tap them on the cards instead.');
     }
   }
 

@@ -6,7 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../board.dart';
+import '../call/audio_output.dart';
 import '../call/call_page.dart';
+import '../call/eleven_session.dart' show elevenSession;
+import '../call/start_call.dart';
+import '../call/voice_call.dart' show VoiceSessionFactory;
 import '../chats.dart';
 import '../deep_link.dart';
 import '../models.dart';
@@ -23,9 +27,19 @@ import 'you.dart';
 const double _wideBreakpoint = 900;
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.board, this.onSignOut});
+  const HomeShell({
+    super.key,
+    required this.board,
+    this.onSignOut,
+    this.sessionFactory = elevenSession,
+    this.callAudio,
+  });
 
   final Board board;
+
+  /// The sound layer of the calls this shell starts. Tests pass fakes.
+  final VoiceSessionFactory sessionFactory;
+  final CallAudio? callAudio;
 
   /// Null when the device itself is the sign-in (a trusted private network): nothing to sign out of.
   final VoidCallback? onSignOut;
@@ -39,6 +53,7 @@ class _HomeShellState extends State<HomeShell> {
   HomeTab _tab = HomeTab.chat;
   String? _selectedGigId;
   bool _wide = false;
+  bool _callStarting = false;
 
   Board get board => widget.board;
 
@@ -54,7 +69,7 @@ class _HomeShellState extends State<HomeShell> {
         _open(link.gigId);
         if (link.call) {
           Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => CallPage(board: board, gigId: link.gigId),
+            builder: (_) => CallPage(board: board, gigId: link.gigId, sessionFactory: widget.sessionFactory, audio: widget.callAudio),
           ));
         }
       });
@@ -106,6 +121,17 @@ class _HomeShellState extends State<HomeShell> {
     if (id != null && mounted) _open(id);
   }
 
+  /// The Call Claude button: posts the call's gig, then opens the call screen on it.
+  Future<void> _callClaude() async {
+    if (_callStarting) return;
+    setState(() => _callStarting = true);
+    try {
+      await startCall(context, board, sessionFactory: widget.sessionFactory, audio: widget.callAudio);
+    } finally {
+      if (mounted) setState(() => _callStarting = false);
+    }
+  }
+
   Future<void> _search() async {
     final id = await showDialog<String>(context: context, builder: (_) => QuickSwitcher(board: board));
     if (id != null && mounted) _open(id);
@@ -132,8 +158,10 @@ class _HomeShellState extends State<HomeShell> {
             onOpen: _openEntry,
             onNew: _newConversation,
             onSearch: _search,
+            onCall: _callClaude,
+            callBusy: _callStarting,
           ),
-        HomeTab.you => YouPane(board: board, onSignOut: widget.onSignOut),
+        HomeTab.you => YouPane(board: board, onSignOut: widget.onSignOut, onCall: _callClaude, callBusy: _callStarting),
       };
 
   @override

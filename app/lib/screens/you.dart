@@ -4,13 +4,19 @@
 import 'package:flutter/material.dart';
 
 import '../board.dart';
+import '../call/eleven_session.dart' show voiceEnabled;
+import '../call/start_call.dart' show callLabel;
 import '../theme.dart';
 import '../widgets.dart';
 
 class YouPane extends StatelessWidget {
-  const YouPane({super.key, required this.board, this.onSignOut});
+  const YouPane({super.key, required this.board, this.onSignOut, this.onCall, this.callBusy = false});
 
   final Board board;
+
+  /// Starts a voice call with Claude (shown only when this build has a voice line).
+  final VoidCallback? onCall;
+  final bool callBusy;
 
   /// Null when the device itself is the sign-in: nothing to sign out of.
   final VoidCallback? onSignOut;
@@ -72,6 +78,32 @@ class YouPane extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (voiceEnabled && onCall != null) ...[
+                      const SizedBox(height: 12),
+                      _Card(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Talk to Claude', style: theme.textTheme.labelLarge),
+                                  const SizedBox(height: 2),
+                                  Text('Start a voice call. What is said is saved as a conversation.',
+                                      style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            FilledButton.icon(
+                              onPressed: callBusy ? null : onCall,
+                              icon: const Icon(Icons.call, size: 18),
+                              label: const Text(callLabel),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (others.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       _Card(
