@@ -107,6 +107,25 @@ The agent id is a build value, never a file in the repo: `--dart-define=SIDEGIG_
 Without it the "Talk it through" button is not shown. No key is ever in the app. Browsers give the
 microphone only to https pages (and localhost).
 
+## Notifications
+
+When the server runs with `--push` (README.md of the repo, "People: notifications on their
+devices"), the You tab has a Notifications card and the app asks once after sign-in. The browser
+part is two plain files in `web/`: `push.js` (asks the browser, subscribes) and `push/sw.js`, a
+small service worker in its own folder that shows the notification and, on a tap, opens
+`#/gig/<id>`. It needs https or localhost. Nothing to configure at build time: the app reads the
+server's public key from `/v1/push/key`.
+
+To turn it on:
+
+- **Android, Chrome:** open the app, sign in, tap Turn on in the question (or You, Turn on
+  notifications), then Allow in Chrome's own question.
+- **iPhone or iPad (iOS 16.4 or later), Safari:** open the app, tap Share, Add to Home Screen. Open
+  sidegig from the Home Screen, sign in, then You, Turn on notifications, Allow.
+- **Computer:** the same as Android, in Chrome, Edge, Firefox or Safari.
+
+"Send a test" in the same card proves it on the spot.
+
 ## Layout of the code
 
 ```
@@ -118,6 +137,7 @@ lib/
   thread_questions.dart  finds the questions and answers in a loaded thread
   gig_writer.dart      who may write into a gig, and the write
   call/                call screen, call state, the ElevenLabs line, browser helpers
+  notify/              notifications: state, the server calls, the browser side (web/push.js)
   config.dart          build-time values (--dart-define)
   theme.dart           colours and component styles, light and dark
   api.dart             HTTP client and error type

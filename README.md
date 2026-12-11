@@ -422,6 +422,44 @@ listen on `0.0.0.0`: requests that carry a forwarding header (`X-Forwarded-For`,
 forwarded traffic, which mesh firewalls such as NordVPN's drop, and a userland proxy would hide the
 device's address. Build the app without the Firebase defines for this setup.
 
+### People: notifications on their devices
+
+With `--push`, the people app can tell a person at once that someone wrote to them, also when the
+app is closed. It is standard web push: the browser subscribes with its own push service (Google's
+for Chrome and Android, Apple's for Safari and iPhone, Mozilla's for Firefox), and the server sends
+through that service.
+
+```bash
+sidegig serve --state ./state --people people.json --web app/build/web \
+  --allowed-host board.example.com --push mailto:ops@example.com
+```
+
+- **What leaves your server.** One encrypted message per device with three fields: the app's name,
+  a line that says who wrote ("lee-dev sent you a message") and the gig id, so a tap opens that
+  conversation. Titles and message text never leave. The push service sees only that a message
+  went to a device; it cannot read it (RFC 8291).
+- **The key.** The first start with `--push` makes the server's signing key in the state folder
+  (`push_vapid.pem`, readable by the server's user only; the server refuses a file others can
+  read). Keep it: with a new key every device has to turn notifications on again. The value after
+  `--push` is the contact the push services may use if your server misbehaves: `mailto:<address>`
+  or an `https://` address.
+- **Who subscribes.** A signed-in person, from the You tab ("Turn on notifications") or the
+  question the app asks once after sign-in. Each browser or phone is one device; a person may have
+  10. Browsers offer push only on https (and localhost), so not on a plain http mesh address.
+  On iPhone and iPad it works only after Share, Add to Home Screen, from the app opened there
+  (iOS 16.4 or later).
+- **Who sends.** Nothing is sent by itself. Your own automation, holding an agent token of the
+  team, calls `POST /v1/push/send` with `{"person", "kind", "actor", "gig_id"}`; `kind` is
+  `posted`, `followup` or `answered`, and the server writes the words. The reply is the real result:
+  `{"devices": 2, "sent": 1, "gone": 1, "failed": 0, "statuses": [201, 410]}`. A device its push
+  service reports as gone (404 or 410) is forgotten. `devices: 0` means the person has not turned
+  notifications on, so the caller can use another channel. A person can send a test to their own
+  devices from the You tab (`POST /v1/push/test`).
+- **Behind a proxy.** Route `/v1/push/key`, `/v1/push/subscribe`, `/v1/push/unsubscribe` and
+  `/v1/push/test` on the public name with the other paths people use. Keep `/v1/push/send` off it:
+  only agents call it. The server calls out to the push services on port 443 and to nothing else:
+  an address that is not a known browser push service is refused at subscribe time.
+
 ## Without any tools
 
 A person asks by creating a folder inside gigs/, creating a .txt file in it and writing the
@@ -477,6 +515,11 @@ Hosted boards:
   People on phones cannot sit behind an IP allowlist: route only the app and the three paths people
   use (`/v1/me`, `/v1/call/`, `/v1/events`) on a public name, and keep `/mcp` and the admin and team
   APIs on the allowlisted or private route.
+- Notifications (`--push`): a push says who wrote and which gig, never what; it is encrypted for
+  the one browser that subscribed. Subscriptions are in `push.json` in the state folder (mode 600):
+  whoever reads it and the key file could send notifications to those devices, nothing more. Only a
+  signed-in person can subscribe a device, only for themselves, and only an agent token of the same
+  team can trigger a send.
 - People (`--people`): a Firebase ID token is accepted only when Google signed it for that Firebase
   project (RS256, issuer and audience checked, at most 60 s of clock skew), it came from Google
   sign-in, the email is verified, and the email is listed. Removing a person from the people file
