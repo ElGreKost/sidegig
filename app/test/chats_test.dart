@@ -186,11 +186,10 @@ void main() {
 
     List<String> keys(List<ChatEntry> l) => l.map((e) => e.key).toList();
 
-    test('needs you, favorites, chats and groups, each row once', () {
+    test('one list: what needs me heads Chats; favorites and groups apart; each row once', () {
       final s = sectionChats(all, pinned: {'g2', 'g1'});
-      expect(keys(s.needs), ['g1']);
       expect(keys(s.favorites), ['g2']);
-      expect(keys(s.chats), ['g3', 'g4']);
+      expect(keys(s.chats), ['g1', 'g3', 'g4']);
       expect(keys(s.groups), ['g5', 'dept:product']);
     });
 
@@ -202,11 +201,10 @@ void main() {
 
     test('the chips narrow by kind and by unread', () {
       expect(keys(sectionChats(all, filter: ChatFilter.people).chats), ['g2']);
-      expect(keys(sectionChats(all, filter: ChatFilter.agents).needs), ['g1']);
+      expect(keys(sectionChats(all, filter: ChatFilter.agents).chats).first, 'g1');
       expect(sectionChats(all, filter: ChatFilter.groups).chats, isEmpty);
       final unread = sectionChats(all, filter: ChatFilter.unread, isUnread: (id) => id == 'g3');
       expect(keys(unread.chats), ['g3']);
-      expect(unread.needs, isEmpty);
     });
 
     test('empty when nothing passes', () {

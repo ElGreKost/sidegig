@@ -76,7 +76,8 @@ void main() {
     for (final chip in ['Unread', 'People', 'Agents']) {
       expect(find.text(chip), findsOneWidget);
     }
-    expect(find.text('Needs you'), findsOneWidget);
+    // One list: no Needs you section; what needs me heads Chats.
+    expect(find.text('Needs you'), findsNothing);
     expect(find.text('Chats'), findsOneWidget);
     // Each conversation is its own row: its title, and who it is with under it.
     expect(find.text('PR 1230 is ready, merge or wait?'), findsOneWidget);
@@ -145,7 +146,7 @@ void main() {
     await tester.tap(find.text('PR 1230 is ready, merge or wait?'));
     await tester.pumpAndSettle();
     // Back on the Chat tab with the thread open.
-    expect(find.text('Needs you'), findsOneWidget);
+    expect(find.text('Chats'), findsOneWidget);
     expect(find.text('Launch details'), findsWidgets);
   });
 
@@ -213,11 +214,33 @@ void main() {
     expect(needsYouFor(b, as: 'kostis').map((g) => g.id), unorderedEquals(['g1', 'g6']));
   });
 
+  testWidgets('opening a conversation clears its count, also after a reload', (tester) async {
+    size(tester, 1300, 800);
+    final b = board();
+    await tester.pumpWidget(app(b));
+    await tester.pump();
+    expect(find.byType(CountBadge), findsNWidgets(2));
+    await tester.tap(find.text('PR 1230 is ready, merge or wait?'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My agent asks me'));
+    await tester.pumpAndSettle();
+    // Both were opened: no count on either, though both still need me and head the list.
+    expect(find.byType(CountBadge), findsNothing);
+    final pr = b.gigs.firstWhere((g) => g.id == 'g1');
+    expect(b.openedSinceChange(pr), isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('sidegig.read'), contains('g1'));
+    // A new board in the same browser remembers it.
+    final again = board();
+    await again.loadViewAs();
+    expect(again.openedSinceChange(again.gigs.firstWhere((g) => g.id == 'g1')), isTrue);
+  });
+
   testWidgets('phone: bottom tabs, the same sections, a row opens the thread as a page', (tester) async {
     size(tester, 400, 800);
     await tester.pumpWidget(app(board()));
     await tester.pump();
-    expect(find.text('Needs you'), findsOneWidget);
+    expect(find.text('Chats'), findsOneWidget);
     expect(find.text('Unread'), findsOneWidget);
     await tester.tap(find.text('Weekly dependency scan: no new alerts'));
     await tester.pumpAndSettle();

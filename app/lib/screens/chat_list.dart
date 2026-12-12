@@ -1,5 +1,5 @@
-// The chat list: one row per person, agent or group, in four collapsible sections (Needs you,
-// Favorites, Chats, Groups) with filter chips. A row opens the gig that needs the person, else the
+// The chat list: one row per person, agent or group, in collapsible sections (Favorites, Chats with
+// what needs the person on top, Groups, Older) with filter chips. A row opens the gig that needs the person, else the
 // newest one. The Groups tab is the same list narrowed to groups.
 
 import 'package:flutter/material.dart';
@@ -260,10 +260,13 @@ class _ChatListPaneState extends State<ChatListPane> {
       }
     }
 
-    section('needs', 'Needs you', s.needs, highlight: true);
     section('favorites', 'Favorites', s.favorites);
-    section('chats', 'Chats', s.chats);
-    section('groups', 'Groups', s.groups);
+    if (widget.onlyGroups) {
+      section('groups', 'Groups', [...s.chats, ...s.groups]);
+    } else {
+      section('chats', 'Chats', s.chats);
+      section('groups', 'Groups', s.groups);
+    }
     section('older', 'Older', s.older);
 
     return RefreshIndicator(
@@ -494,6 +497,8 @@ class _ChatRowState extends State<ChatRow> {
     final shell = Shell.of(context);
     final e = widget.entry;
     final unread = e.hasUnread(widget.board.isUnread) && !widget.selected;
+    // The count: what needs the person and was not opened since it changed. Opening it clears it.
+    final fresh = widget.selected ? 0 : e.needing.where((g) => !widget.board.openedSinceChange(g)).length;
     final bg = widget.selected ? shell.selectedRow : (_hover ? shell.hover : Colors.transparent);
     final time = listTime(e.lastActivity);
 
@@ -583,7 +588,7 @@ class _ChatRowState extends State<ChatRow> {
                           child: Align(alignment: Alignment.centerRight, child: trailTop),
                         ),
                         const SizedBox(height: 2),
-                        if (e.needsYou) CountBadge(e.needsCount) else const SizedBox(height: 18),
+                        if (fresh > 0) CountBadge(fresh) else const SizedBox(height: 18),
                       ],
                     ),
                   ),

@@ -208,7 +208,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Map<HomeTab, int> _badges() {
     final needs = needsYouFor(board);
-    final entries = chatsFor(board).where((e) => e.needsYou).length;
+    final entries = chatsFor(board).where((e) => e.needing.any((g) => !board.openedSinceChange(g))).length;
     return {HomeTab.activity: needs.length, HomeTab.chat: entries};
   }
 

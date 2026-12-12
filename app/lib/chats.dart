@@ -6,7 +6,7 @@
 //   needs you   a gig the server's inbox lists for the person (sent to them or to a group they are
 //               in, and waiting for an answer), plus every extra inbox section
 //   counterpart who the person is talking to in a gig (see [chatOf])
-//   sections    Needs you, Favorites (pinned), Chats, Groups; each row sits in exactly one
+//   sections    Favorites (pinned), Chats (what needs the person first), Groups, Older; each row sits in exactly one
 
 import 'board.dart';
 import 'models.dart';
@@ -278,14 +278,12 @@ enum ChatFilter { unread, people, agents, groups }
 /// pinned, pinned wins over its kind.
 class ChatSections {
   const ChatSections({
-    this.needs = const [],
     this.favorites = const [],
     this.chats = const [],
     this.groups = const [],
     this.older = const [],
   });
 
-  final List<ChatEntry> needs;
   final List<ChatEntry> favorites;
   final List<ChatEntry> chats;
   final List<ChatEntry> groups;
@@ -293,7 +291,7 @@ class ChatSections {
   /// Closed conversations and those quiet for [quietAfter], folded at the bottom.
   final List<ChatEntry> older;
 
-  bool get isEmpty => needs.isEmpty && favorites.isEmpty && chats.isEmpty && groups.isEmpty && older.isEmpty;
+  bool get isEmpty => favorites.isEmpty && chats.isEmpty && groups.isEmpty && older.isEmpty;
 }
 
 /// A conversation with nothing new for this long leaves the main list for Older (Kostis, 12 Dec
@@ -325,6 +323,8 @@ ChatSections sectionChats(
 }) {
   final unread = isUnread ?? (_) => false;
   final at = now ?? chatClock();
+  // One list (Kostis, 12 Dec 2026: "one list, not two"): what needs the person heads Chats, never
+  // folds into Older, and is not repeated anywhere else.
   final needs = <ChatEntry>[], favorites = <ChatEntry>[], chats = <ChatEntry>[], groups = <ChatEntry>[];
   final older = <ChatEntry>[];
   for (final e in entries) {
@@ -341,7 +341,7 @@ ChatSections sectionChats(
       chats.add(e);
     }
   }
-  return ChatSections(needs: needs, favorites: favorites, chats: chats, groups: groups, older: older);
+  return ChatSections(favorites: favorites, chats: [...needs, ...chats], groups: groups, older: older);
 }
 
 /// One line under a name: the gig's title. In a group it starts with who wrote it ("Giannis: ..."),
