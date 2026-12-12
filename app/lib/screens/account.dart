@@ -3,15 +3,15 @@
 // same width, surface, border, shadow, rows and type, who is signed in first, Log out last in red after
 // a divider. Kostis, 12 Dec 2026: "make the account popup look like the growapps one exactly".
 //
-// In between: the accounts the person may use. Signed in as the person, nothing of their own agents
-// shows in the lists, so each agent's avatar carries a count of what waits in it, and the button
-// carries the sum of what waits in the other accounts.
+// In between: the accounts the person may use. What an agent says to anyone but the person shows only
+// in that agent's account, so each account's avatar carries a count of what waits there and the
+// account in use does not show, and the button carries the sum.
 
 import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../board.dart';
-import '../chats.dart' show needsYouFor, withOwnAgent;
+import '../chats.dart' show inViewOf, needsYouFor;
 import '../notify/push.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -137,11 +137,11 @@ class _AccountButtonState extends State<AccountButton> {
         final current = board.viewAs;
         final p = widget.push;
         final offerPush = p != null && p.canTurnOn;
-        // What waits in each account that the person cannot see from their own: for an agent, its
-        // talk with the person (its channels already show to the person).
+        // What waits in each account that the account in use does not show: for an agent, its talk
+        // with others (a thread with the person shows in both accounts, so it is not counted twice).
         final waiting = {
           for (final id in me.canActAs)
-            id: needsYouFor(board, as: id).where((g) => id == me.agent || withOwnAgent(g, me)).length,
+            id: needsYouFor(board, as: id).where((g) => !inViewOf(g, current, me, board.directory)).length,
         };
         final elsewhere = waiting.entries.where((e) => e.key != current).fold<int>(0, (s, e) => s + e.value);
         return MenuAnchor(
