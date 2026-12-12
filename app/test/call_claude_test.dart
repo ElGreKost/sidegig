@@ -91,15 +91,12 @@ void main() {
   tearDown(() => voiceEnabled = wasEnabled);
 
   group('the button', () {
-    testWidgets('wide: shown in the Chat list top bar and on You when voice is on', (tester) async {
+    testWidgets('wide: shown once, in the Chat list top bar, when voice is on', (tester) async {
       size(tester, 1300, 800);
       await tester.pumpWidget(shell(postingBoard(PostingApi()), FakeVoice(), FakeAudio()));
       await tester.pump();
       expect(find.text('Call Claude'), findsOneWidget);
       expect(find.byIcon(Icons.call), findsOneWidget);
-      await tester.tap(find.text('You'));
-      await tester.pump();
-      expect(find.text('Call Claude'), findsOneWidget);
     });
 
     testWidgets('phone: shown in the top bar of the Chat list', (tester) async {
@@ -115,9 +112,6 @@ void main() {
         voiceEnabled = false;
         size(tester, wide ? 1300 : 400, 800);
         await tester.pumpWidget(shell(postingBoard(PostingApi()), FakeVoice(), FakeAudio()));
-        await tester.pump();
-        expect(find.text('Call Claude'), findsNothing);
-        await tester.tap(find.text('You').last);
         await tester.pump();
         expect(find.text('Call Claude'), findsNothing);
         expect(find.byIcon(Icons.call), findsNothing);

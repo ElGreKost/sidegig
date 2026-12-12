@@ -1,4 +1,4 @@
-// Notifications: the first-time question, the switch in the You tab, and a tap on a notification.
+// Notifications: the first-time question, the offer in the account menu while off, and a tap on a notification.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sidegig_app/notify/push.dart';
 import 'package:sidegig_app/screens/chat_thread.dart';
 import 'package:sidegig_app/screens/home.dart';
-import 'package:sidegig_app/screens/you.dart';
+import 'package:sidegig_app/screens/account.dart';
 import 'package:sidegig_app/theme.dart';
 
 import 'fakes.dart';
@@ -18,6 +18,11 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     api = FakeApi(firstText: 'Hello');
   });
+
+  Future<void> openAccount(WidgetTester tester) async {
+    await tester.tap(find.byType(AccountButton));
+    await tester.pumpAndSettle();
+  }
 
   Future<void> pumpHome(WidgetTester tester, FakePushBrowser browser, {double width = 1300}) async {
     tester.view.physicalSize = Size(width, 900);
@@ -39,19 +44,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(browser.keySeen, 'server-key');
     expect(api.pushEndpoints, [FakePushBrowser.sub.endpoint]);
-    // It lands on the You tab, where the switch lives.
-    expect(find.text('Send a test'), findsOneWidget);
-    expect(find.text('Turn off'), findsOneWidget);
-
-    await tester.tap(find.text('Send a test'));
+    // Once on, the account menu offers nothing about them: no test, no switch.
+    await openAccount(tester);
+    expect(find.text('Turn on notifications'), findsNothing);
+    expect(find.text('Send a test'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    expect(api.pushTests, 1);
-    expect(find.textContaining('It should show on this device'), findsOneWidget);
-
-    await tester.tap(find.text('Turn off'));
-    await tester.pumpAndSettle();
-    expect(api.pushEndpoints, isEmpty);
-    expect(find.text('Turn on notifications'), findsOneWidget);
 
     // The next start does not ask again.
     await tester.pumpWidget(const SizedBox());
@@ -59,14 +57,13 @@ void main() {
     expect(find.text('Turn on notifications?'), findsNothing);
   });
 
-  testWidgets('Not now closes the question and the You tab still offers the switch', (tester) async {
+  testWidgets('Not now closes the question and the account menu still offers it', (tester) async {
     final browser = FakePushBrowser();
     await pumpHome(tester, browser);
     await tester.tap(find.text('Not now'));
     await tester.pumpAndSettle();
     expect(api.pushEndpoints, isEmpty);
-    await tester.tap(find.text('You'));
-    await tester.pumpAndSettle();
+    await openAccount(tester);
     await tester.tap(find.text('Turn on notifications'));
     await tester.pumpAndSettle();
     expect(api.pushEndpoints, hasLength(1));
@@ -78,7 +75,7 @@ void main() {
     expect(api.pushEndpoints, [FakePushBrowser.sub.endpoint]);
   });
 
-  testWidgets('no question where notifications cannot work; the You tab says why', (tester) async {
+  testWidgets('no question and no offer where notifications cannot work', (tester) async {
     for (final (state, words) in [
       (PushState.insecure, 'need the https address'),
       (PushState.homeScreen, 'Add to Home Screen'),
@@ -87,11 +84,11 @@ void main() {
     ]) {
       await tester.pumpWidget(const SizedBox());
       await pumpHome(tester, FakePushBrowser(state));
-      expect(find.text('Turn on notifications?'), findsNothing, reason: '$state');
-      await tester.tap(find.text('You'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining(words), findsOneWidget, reason: '$state');
+      expect(find.text('Turn on notifications?'), findsNothing, reason: '$state $words');
+      await openAccount(tester);
       expect(find.text('Turn on notifications'), findsNothing, reason: '$state');
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
     }
   });
 
@@ -99,19 +96,16 @@ void main() {
     api.pushServerOn = false;
     await pumpHome(tester, FakePushBrowser());
     expect(find.text('Turn on notifications?'), findsNothing);
-    await tester.tap(find.text('You'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('not set up on this server'), findsOneWidget);
+    await openAccount(tester);
     expect(find.text('Turn on notifications'), findsNothing);
   });
 
-  testWidgets('saying no in the browser shows how to allow it later', (tester) async {
+  testWidgets('saying no in the browser leaves it off', (tester) async {
     final browser = FakePushBrowser()..grant = false;
     await pumpHome(tester, browser);
     await tester.tap(find.widgetWithText(FilledButton, 'Turn on'));
     await tester.pumpAndSettle();
     expect(api.pushEndpoints, isEmpty);
-    expect(find.textContaining('blocked for this site'), findsOneWidget);
   });
 
   testWidgets('a tap on a notification while the app is open opens that conversation', (tester) async {

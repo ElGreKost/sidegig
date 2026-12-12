@@ -47,6 +47,9 @@ List<ChatEntry> chats(List<Gig> gigs, {Set<String> needs = const {}}) =>
 ChatEntry entry(List<ChatEntry> l, String key) => l.firstWhere((e) => e.key == key);
 
 void main() {
+  setUp(() => chatClock = () => DateTime(2026, 12, 1, 13));
+  tearDown(() => chatClock = DateTime.now);
+
   group('groupChats', () {
     test('each conversation is its own row, titled by the gig, with who it is with under it', () {
       final l = chats([
@@ -208,6 +211,51 @@ void main() {
 
     test('empty when nothing passes', () {
       expect(sectionChats(all, filter: ChatFilter.unread).isEmpty, isTrue);
+    });
+  });
+
+  group('account in use', () {
+    final gigs = [
+      gig('a', 'kostis-dev', 'person:giannis', title: 'Note to Giannis'),
+      gig('b', 'giannis', 'kostis', title: 'Giannis asks me'),
+      gig('c', 'kostis-dev', 'person:kostis', title: 'My agent asks me'),
+      gig('d', 'giannis-dev', 'dept:dev', title: 'Dev channel'),
+    ];
+    List<String> keys(String viewer) =>
+        groupChats(gigs: gigs, needsYouIds: const {}, me: me, directory: dir, viewer: viewer)
+            .where((e) => e.gigs.isNotEmpty)
+            .map((e) => e.key)
+            .toList();
+
+    test('as the person: my conversations and my agents\' channels, not my agent\'s talk with Giannis', () {
+      expect(keys('kostis')..sort(), ['b', 'c', 'd']);
+    });
+
+    test('as my agent: what it asked or was sent, and its own channels', () {
+      expect(keys('kostis-dev')..sort(), ['a', 'c', 'd']);
+    });
+
+    test('the other side is seen from the account in use', () {
+      final l = groupChats(gigs: gigs, needsYouIds: const {}, me: me, directory: dir, viewer: 'kostis-dev');
+      expect(entry(l, 'a').who, 'giannis');
+      expect(entry(l, 'c').who, 'kostis');
+    });
+  });
+
+  group('Older', () {
+    final now = DateTime(2026, 12, 12, 12);
+    test('closed and quiet conversations fold into Older; new, unread and pinned ones stay', () {
+      final l = chats([
+        gig('fresh', 'giannis', 'kostis', updated: '2026-12-11 09:00'),
+        gig('quiet', 'giannis', 'kostis', updated: '2026-12-05 09:00'),
+        gig('closed', 'giannis', 'kostis', updated: '2026-12-12 09:00', status: 'closed'),
+        gig('unread', 'giannis', 'kostis', updated: '2026-12-01 09:00'),
+        gig('pinned', 'giannis', 'kostis', updated: '2026-12-01 09:00'),
+      ]);
+      final s = sectionChats(l, pinned: {'pinned'}, isUnread: (id) => id == 'unread', now: now);
+      expect(s.older.map((e) => e.key).toList()..sort(), ['closed', 'quiet']);
+      expect(s.chats.map((e) => e.key).toList()..sort(), ['fresh', 'unread']);
+      expect(s.favorites.map((e) => e.key), ['pinned']);
     });
   });
 

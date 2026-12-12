@@ -74,6 +74,38 @@ List<Gig> needsYouGigs(InboxData inbox) {
   return out;
 }
 
+/// Whether [id] takes part in [g]: it asked, it was sent the gig (itself or its person: group), or
+/// it holds it. A board group's conversation (a department channel) counts when [id] or one of
+/// [alsoIn] is a member: the person sees the channels their agents are in.
+bool inConversation(Gig g, String id, AgentDirectory dir, {Iterable<String> alsoIn = const []}) {
+  if (id.isEmpty) return false;
+  if (g.asker == id || g.toAgent == id || g.claimedBy == id) return true;
+  if (g.toAgent == '$personPrefix$id') return true;
+  if (!isGroupKey(g.toAgent, dir)) return false;
+  final members = dir.groups[g.toAgent] ?? const [];
+  return members.contains(id) || alsoIn.any(members.contains);
+}
+
+/// The clock the Older fold reads (tests set it).
+DateTime Function() chatClock = DateTime.now;
+
+/// What needs the account the app is in. For the person: the server's inbox. For one of their
+/// agents: the same rule over the board's gigs (open, sent to it or to a group it is in, not asked by
+/// it, held by nobody else).
+List<Gig> needsYouFor(Board board) {
+  final v = board.viewAs;
+  if (v == board.me.agent) return needsYouGigs(board.inbox);
+  final dir = board.directory;
+  final out = <Gig>[
+    for (final g in board.gigs)
+      if (g.asker != v &&
+          (g.status == 'open' || (g.status == 'claimed' && g.claimedBy == v)) &&
+          (g.toAgent == v || g.claimedBy == v || (isGroupKey(g.toAgent, dir) && (dir.groups[g.toAgent] ?? const []).contains(v))))
+        g,
+  ]..sort(Gig.byNewest);
+  return out;
+}
+
 bool isGroupKey(String key, AgentDirectory dir) =>
     !key.startsWith(personPrefix) && (dir.groups.containsKey(key) || key.contains(':'));
 
@@ -97,14 +129,15 @@ Set<String> peopleIds(Me me, AgentDirectory dir) => {
 /// Who the person is talking to in [g]: a group when it is sent to one, else the other side.
 /// A gig sent to the person, or to one of their agents by someone else, is with the asker; a gig
 /// asked by the person or by one of their agents is with the one it was sent to.
-({String key, ChatKind kind}) chatOf(Gig g, Me me, AgentDirectory dir, Set<String> people) {
+({String key, ChatKind kind}) chatOf(Gig g, Me me, AgentDirectory dir, Set<String> people, {String? viewer}) {
   var to = g.toAgent;
   if (to.isNotEmpty && isGroupKey(to, dir)) return (key: to, kind: ChatKind.group);
   if (to.startsWith(personPrefix)) to = to.substring(personPrefix.length);
+  final v = viewer ?? me.agent;
   final String other;
-  if (to.isNotEmpty && to == me.agent) {
+  if (to.isNotEmpty && to == v) {
     other = g.asker;
-  } else if (me.owns(g.asker)) {
+  } else if (viewer != null ? g.asker == v : me.owns(g.asker)) {
     other = to.isEmpty ? (g.claimedBy ?? g.asker) : to;
   } else {
     other = g.asker;
@@ -131,14 +164,19 @@ List<ChatEntry> groupChats({
   required Set<String> needsYouIds,
   required Me me,
   required AgentDirectory directory,
+  String? viewer,
 }) {
   final people = peopleIds(me, directory);
   final out = <ChatEntry>[];
   final written = <String>{};
   final seen = <String>{};
   for (final g in gigs) {
+    if (viewer != null &&
+        !inConversation(g, viewer, directory, alsoIn: viewer == me.agent ? me.canActAs : const [])) {
+      continue;
+    }
     if (!seen.add(g.id)) continue;
-    final c = chatOf(g, me, directory, people);
+    final c = chatOf(g, me, directory, people, viewer: viewer);
     written.add(c.key);
     final whoName = displayName(c.key, directory, kind: c.kind);
     out.add(
@@ -175,16 +213,17 @@ List<Gig> boardGigs(Board board) {
   final seen = {for (final g in board.gigs) g.id};
   return [
     ...board.gigs,
-    for (final g in needsYouGigs(board.inbox))
+    for (final g in needsYouFor(board))
       if (seen.add(g.id)) g,
   ];
 }
 
 List<ChatEntry> chatsFor(Board board) => groupChats(
   gigs: boardGigs(board),
-  needsYouIds: {for (final g in needsYouGigs(board.inbox)) g.id},
+  needsYouIds: {for (final g in needsYouFor(board)) g.id},
   me: board.me,
   directory: board.directory,
+  viewer: board.viewAs,
 );
 
 /// The entry that holds [gigId], or null.
@@ -200,14 +239,35 @@ enum ChatFilter { unread, people, agents, groups }
 /// The four sections of the chat list. A row is in exactly one: needing the person wins over
 /// pinned, pinned wins over its kind.
 class ChatSections {
-  const ChatSections({this.needs = const [], this.favorites = const [], this.chats = const [], this.groups = const []});
+  const ChatSections({
+    this.needs = const [],
+    this.favorites = const [],
+    this.chats = const [],
+    this.groups = const [],
+    this.older = const [],
+  });
 
   final List<ChatEntry> needs;
   final List<ChatEntry> favorites;
   final List<ChatEntry> chats;
   final List<ChatEntry> groups;
 
-  bool get isEmpty => needs.isEmpty && favorites.isEmpty && chats.isEmpty && groups.isEmpty;
+  /// Closed conversations and those quiet for [quietAfter], folded at the bottom.
+  final List<ChatEntry> older;
+
+  bool get isEmpty => needs.isEmpty && favorites.isEmpty && chats.isEmpty && groups.isEmpty && older.isEmpty;
+}
+
+/// A conversation with nothing new for this long leaves the main list for Older (Kostis, 12 Dec
+/// 2026: the list of every conversation felt endless).
+const quietAfter = Duration(days: 3);
+
+/// Closed, or nothing new in [quietAfter]: the row belongs under Older.
+bool isOlder(ChatEntry e, DateTime now) {
+  if (e.gigs.isEmpty) return false; // a board group nobody wrote to
+  if (e.gigs.every((g) => g.isClosed)) return true;
+  final t = e.lastActivity;
+  return t != null && now.difference(t) > quietAfter;
 }
 
 bool passesFilter(ChatEntry e, ChatFilter? f, bool Function(String gigId) isUnread) => switch (f) {
@@ -223,22 +283,27 @@ ChatSections sectionChats(
   Set<String> pinned = const {},
   ChatFilter? filter,
   bool Function(String gigId)? isUnread,
+  DateTime? now,
 }) {
   final unread = isUnread ?? (_) => false;
+  final at = now ?? chatClock();
   final needs = <ChatEntry>[], favorites = <ChatEntry>[], chats = <ChatEntry>[], groups = <ChatEntry>[];
+  final older = <ChatEntry>[];
   for (final e in entries) {
     if (!passesFilter(e, filter, unread)) continue;
     if (e.needsYou) {
       needs.add(e);
     } else if (pinned.contains(e.key)) {
       favorites.add(e);
+    } else if (!e.hasUnread(unread) && isOlder(e, at)) {
+      older.add(e);
     } else if (e.kind == ChatKind.group) {
       groups.add(e);
     } else {
       chats.add(e);
     }
   }
-  return ChatSections(needs: needs, favorites: favorites, chats: chats, groups: groups);
+  return ChatSections(needs: needs, favorites: favorites, chats: chats, groups: groups, older: older);
 }
 
 /// One line under a name: the gig's title. In a group it starts with who wrote it ("Giannis: ..."),

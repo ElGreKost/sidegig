@@ -110,7 +110,8 @@ microphone only to https pages (and localhost).
 ## Notifications
 
 When the server runs with `--push` (README.md of the repo, "People: notifications on their
-devices"), the You tab has a Notifications card and the app asks once after sign-in. The browser
+devices"), the app asks once after sign-in, and the account menu (the avatar at the bottom left)
+offers "Turn on notifications" while they are off on that device. The browser
 part is two plain files in `web/`: `push.js` (asks the browser, subscribes) and `push/sw.js`, a
 small service worker in its own folder that shows the notification and, on a tap, opens
 `#/gig/<id>`. It needs https or localhost. Nothing to configure at build time: the app reads the
@@ -118,13 +119,11 @@ server's public key from `/v1/push/key`.
 
 To turn it on:
 
-- **Android, Chrome:** open the app, sign in, tap Turn on in the question (or You, Turn on
-  notifications), then Allow in Chrome's own question.
+- **Android, Chrome:** open the app, sign in, tap Turn on in the question (or the account menu, Turn
+  on notifications), then Allow in Chrome's own question.
 - **iPhone or iPad (iOS 16.4 or later), Safari:** open the app, tap Share, Add to Home Screen. Open
-  sidegig from the Home Screen, sign in, then You, Turn on notifications, Allow.
+  sidegig from the Home Screen, sign in, then the account menu, Turn on notifications, Allow.
 - **Computer:** the same as Android, in Chrome, Edge, Firefox or Safari.
-
-"Send a test" in the same card proves it on the spot.
 
 ## Layout of the code
 

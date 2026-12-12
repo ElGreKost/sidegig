@@ -34,7 +34,7 @@ String defaultSpeaker(Board board, GigThread t) {
 Future<void> writeLine(Board board, GigThread t, String text, {required String speaker}) async {
   final mode = writeModeFor(board, t, speaker);
   if (mode == WriteMode.none) {
-    throw ApiException('You cannot write in this conversation.', hint: 'Pick one of your agents in Speak as.');
+    throw ApiException('You cannot write in this conversation.', hint: 'Only the people in this conversation can write here.');
   }
   final actAs = speaker == board.me.agent ? null : speaker;
   final id = t.meta.id;

@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sidegig_app/board.dart';
+import 'package:sidegig_app/chats.dart';
 import 'package:sidegig_app/models.dart';
+import 'package:sidegig_app/screens/account.dart';
 import 'package:sidegig_app/screens/chat_list.dart';
 import 'package:sidegig_app/screens/home.dart';
 import 'package:sidegig_app/screens/nav.dart';
@@ -36,6 +38,7 @@ Board board() {
     g('g3', 'Weekly dependency scan: no new alerts', 'security', 'kostis', '2026-12-01 10:00'),
     older,
     g('g4', 'The Play upload passed', 'giannis', 'dept:dev', '2026-12-01 08:00'),
+    g('g5', 'Notes for Giannis', 'kostis-dev', 'person:giannis', '2026-12-01 07:00'),
   ]);
   b.inbox = InboxData.fromJson({
     'to_answer': [pr],
@@ -52,14 +55,18 @@ void size(WidgetTester tester, double w, double h) {
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    chatClock = () => DateTime(2026, 12, 1, 13);
+  });
+  tearDown(() => chatClock = DateTime.now);
 
   testWidgets('wide: rail, one list in four sections, badge only on the row that needs me', (tester) async {
     size(tester, 1300, 800);
     await tester.pumpWidget(app(board()));
     await tester.pump();
 
-    for (final label in ['Activity', 'Chat', 'Groups', 'You']) {
+    for (final label in ['Activity', 'Chat', 'Groups']) {
       expect(find.text(label), findsWidgets);
     }
     for (final chip in ['Unread', 'People', 'Agents']) {
@@ -138,17 +145,43 @@ void main() {
     expect(find.text('Launch details'), findsWidgets);
   });
 
-  testWidgets('wide: You holds the identity and the sign out', (tester) async {
+  testWidgets('wide: the account button at the bottom left holds who I am, the account in use and sign out',
+      (tester) async {
     size(tester, 1300, 800);
     var out = false;
-    await tester.pumpWidget(MaterialApp(theme: AppTheme.light(), home: HomeShell(board: board(), onSignOut: () => out = true)));
+    final b = board();
+    await tester.pumpWidget(MaterialApp(theme: AppTheme.light(), home: HomeShell(board: b, onSignOut: () => out = true)));
     await tester.pump();
-    await tester.tap(find.text('You'));
-    await tester.pump();
-    expect(find.text('Kostis'), findsOneWidget);
-    expect(find.text('You can speak as'), findsOneWidget);
+    expect(find.text('You'), findsNothing);
+    final button = find.byType(AccountButton);
+    expect(tester.getBottomLeft(button).dy, greaterThan(700));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Kostis'), findsWidgets);
+    expect(find.text('Speaking as'), findsOneWidget);
+    expect(find.text('Send a test'), findsNothing);
+    expect(find.text('Talk to Claude'), findsNothing);
     await tester.tap(find.text('Sign out'));
     expect(out, isTrue);
+  });
+
+  testWidgets('the list shows only the account in use: my agent talking to Giannis shows under that agent',
+      (tester) async {
+    size(tester, 1300, 800);
+    final b = board();
+    await tester.pumpWidget(app(b));
+    await tester.pump();
+    // As Kostis: my own conversations, not kostis-dev's note to Giannis.
+    expect(find.text('Notes for Giannis'), findsNothing);
+    expect(find.text('Can you check the store listing text?'), findsOneWidget);
+
+    await tester.tap(find.byType(AccountButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('kostis-dev').last);
+    await tester.pumpAndSettle();
+    expect(b.viewAs, 'kostis-dev');
+    expect(find.text('Notes for Giannis'), findsOneWidget);
+    expect(find.text('Can you check the store listing text?'), findsNothing);
   });
 
   testWidgets('phone: bottom tabs, the same sections, a row opens the thread as a page', (tester) async {

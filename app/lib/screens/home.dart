@@ -23,7 +23,7 @@ import 'chat_list.dart';
 import 'chat_thread.dart';
 import 'nav.dart';
 import 'new_conversation.dart';
-import 'you.dart';
+import 'account.dart';
 
 const double _wideBreakpoint = 900;
 
@@ -67,6 +67,8 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _pins.load();
+    board.loadViewAs();
+    board.addListener(_onAccount);
     _push = PushController(api: board.api, browser: widget.pushBrowser ?? createPushBrowser());
     // A tap on a notification while the app is open lands here; with the app closed it is a launch link.
     _push.browser.listen((gigId) {
@@ -95,21 +97,36 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  String? _lastViewAs;
+
+  /// Switching account closes a conversation the new one is not part of.
+  void _onAccount() {
+    final v = board.viewAs;
+    if (_lastViewAs == null) {
+      _lastViewAs = v;
+      return;
+    }
+    if (v == _lastViewAs || !mounted) return;
+    _lastViewAs = v;
+    setState(() => _selectedGigId = null);
+  }
+
   @override
   void dispose() {
+    board.removeListener(_onAccount);
     _pins.dispose();
     _push.dispose();
     super.dispose();
   }
 
-  /// Once per browser, after sign-in: offers notifications. The You tab keeps the switch for later.
+  /// Once per browser, after sign-in: offers notifications. The account menu offers it again while off.
   Future<void> _askAboutNotifications() async {
     if (!mounted || !await _push.shouldAsk() || !mounted) return;
-    final yes = await showDialog<bool>(
+    await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Turn on notifications?'),
-        content: const Text('$pushPitch You can change this in the You tab.'),
+        content: const Text(pushPitch),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Not now')),
           // The browser asks its own question only from a tap, so the tap itself starts it.
@@ -123,7 +140,6 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
     );
-    if (yes == true && mounted) setState(() => _tab = HomeTab.you);
   }
 
   /// Opens a gig's chat: beside the list on wide screens, as a page on phones. [toChat] also moves a
@@ -191,7 +207,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Map<HomeTab, int> _badges() {
-    final needs = needsYouGigs(board.inbox);
+    final needs = needsYouFor(board);
     final entries = chatsFor(board).where((e) => e.needsYou).length;
     return {HomeTab.activity: needs.length, HomeTab.chat: entries};
   }
@@ -214,14 +230,10 @@ class _HomeShellState extends State<HomeShell> {
       onCall: _callClaude,
       callBusy: _callStarting,
     ),
-    HomeTab.you => YouPane(
-      board: board,
-      onSignOut: widget.onSignOut,
-      onCall: _callClaude,
-      callBusy: _callStarting,
-      push: _push,
-    ),
   };
+
+  Widget _account({required bool phone}) =>
+      AccountButton(board: board, push: _push, onSignOut: widget.onSignOut, size: phone ? 28 : 36, showName: phone);
 
   @override
   Widget build(BuildContext context) {
@@ -253,11 +265,15 @@ class _HomeShellState extends State<HomeShell> {
           ListenableBuilder(
             listenable: board,
             builder: (context, _) =>
-                NavRail(tab: _tab, onTab: (t) => setState(() => _tab = t), badges: _badges(), live: board.live),
+                NavRail(
+                  tab: _tab,
+                  onTab: (t) => setState(() => _tab = t),
+                  badges: _badges(),
+                  live: board.live,
+                  account: _account(phone: false),
+                ),
           ),
-          if (_tab == HomeTab.you)
-            Expanded(child: _pane(HomeTab.you))
-          else ...[
+          ...[
             SizedBox(width: listWidth, child: _pane(_tab)),
             VerticalDivider(width: 1, color: cs.outlineVariant),
             Expanded(
@@ -283,7 +299,12 @@ class _HomeShellState extends State<HomeShell> {
       ),
       bottomNavigationBar: ListenableBuilder(
         listenable: board,
-        builder: (context, _) => NavBar(tab: _tab, onTab: (t) => setState(() => _tab = t), badges: _badges()),
+        builder: (context, _) => NavBar(
+          tab: _tab,
+          onTab: (t) => setState(() => _tab = t),
+          badges: _badges(),
+          account: _account(phone: true),
+        ),
       ),
     );
   }

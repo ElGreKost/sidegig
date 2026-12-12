@@ -55,7 +55,6 @@ class FakeApi extends ApiClient {
   // Notifications: what the server would hold.
   bool pushServerOn = true;
   final List<String> pushEndpoints = [];
-  int pushTests = 0;
 
   @override
   Future<PushInfo> pushInfo() async => PushInfo(enabled: pushServerOn, key: 'server-key', devices: pushEndpoints.length);
@@ -68,12 +67,6 @@ class FakeApi extends ApiClient {
 
   @override
   Future<void> pushUnsubscribe(String endpoint) async => pushEndpoints.remove(endpoint);
-
-  @override
-  Future<int> pushTest() async {
-    pushTests++;
-    return pushEndpoints.length;
-  }
 
   @override
   Future<InboxData> inbox() async => InboxData.empty;
