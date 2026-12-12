@@ -10,6 +10,7 @@
 import 'package:elevenlabs_agents/elevenlabs_agents.dart';
 
 import '../questions.dart' show agendaNote, greeting;
+import 'md_parts.dart' show partsFrom;
 import 'voice_call.dart';
 
 /// The agent to call, from the build (`--dart-define=SIDEGIG_VOICE_AGENT=<id>`, set by
@@ -78,6 +79,7 @@ class ElevenSession implements VoiceSession {
       clientTools: {
         'show_question': _Tool((p) => tools.showQuestion(_param(p, 'id'))),
         'record_answer': _Tool((p) => tools.recordAnswer(_param(p, 'id'), _param(p, 'answer'))),
+        'show': _Tool((p) => tools.showParts(partsFrom(p))),
         'show_table': _Tool((p) => tools.showTable(_param(p, 'title'), _param(p, 'markdown'))),
         'ask_claude': _AskTool(tools.ask),
       },
