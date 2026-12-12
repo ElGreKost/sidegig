@@ -17,7 +17,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../board.dart';
-import '../chats.dart' show nameOf;
+import '../chats.dart' show nameOf, peopleIds;
 import '../gig_writer.dart';
 import '../call/call_page.dart';
 import '../call/eleven_session.dart' show voiceEnabled;
@@ -244,8 +244,13 @@ class _ThreadViewState extends State<ThreadView> {
     DateTime? lastDay;
     ThreadMessage? prev;
     final qs = questionsOf(t);
+    final people = peopleIds(board.me, board.directory);
     for (var index = 0; index < t.messages.length; index++) {
       final m = t.messages[index];
+      // The board notes "Picked up. Working on it; a heartbeat line follows every 2 minutes." whenever a
+      // gig is taken, also when a person answers in the app: for a person it is noise (Kostis, 12 Dec
+      // 2026: "what is this message?"). An agent's pick-up still shows: it says a session is on it.
+      if (isPickupNote(m) && people.contains(m.speaker)) continue;
       final time = m.time;
       if (time != null) {
         final day = DateTime(time.year, time.month, time.day);
@@ -285,7 +290,7 @@ class _ThreadViewState extends State<ThreadView> {
         prev = null;
         continue;
       }
-      items.add(_MessageRow(message: m, header: !grouped));
+      items.add(_MessageRow(message: index == 0 ? firstWithoutTitle(m, t.meta.title) : m, header: !grouped));
       prev = m;
     }
 
@@ -714,6 +719,22 @@ class _MessageRowState extends State<_MessageRow> {
     );
   }
 }
+
+/// The first message without the gig's title on its own first line: the header already shows it
+/// (Kostis, 12 Dec 2026: "no reason to show" it again). A message that is only the title keeps it.
+ThreadMessage firstWithoutTitle(ThreadMessage m, String title) {
+  final t = title.trim();
+  final text = m.text.trimLeft();
+  if (t.isEmpty || !text.startsWith(t)) return m;
+  final rest = text.substring(t.length);
+  if (rest.isNotEmpty && !rest.startsWith('\n')) return m; // the title was only the start of a longer line
+  final body = rest.trim();
+  if (body.isEmpty) return m;
+  return ThreadMessage(kind: m.kind, author: m.author, agentId: m.agentId, when: m.when, text: body);
+}
+
+/// The board's note when a gig is taken (sidegig protocol PICKUP_TEXT).
+bool isPickupNote(ThreadMessage m) => m.isStatus && m.text.trimLeft().startsWith('Picked up.');
 
 /// A status line ("Picked up. Working on it", closed): a small icon, who, what, when.
 class _StatusRow extends StatelessWidget {
