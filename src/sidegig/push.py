@@ -7,7 +7,9 @@ device, and to notify a person it posts a small encrypted message to each addres
 service wakes the device even when the app is closed.
 
 What leaves the server: an encrypted body (RFC 8291, only that browser can open it) saying who
-wrote and which conversation to open. No title and no message text, ever.
+wrote, in which conversation (its name), and which one to open. Never the message text.
+The words read like a chat app on purpose ("Giannis", "Replied in Human Chat"): Chrome on Android
+hides a notification behind "Possible spam" when it reads like a generic "you have a message".
 
 The server proves who it is to the push service with a VAPID key (RFC 8292): an EC P-256 key pair
 in the state folder (`push_vapid.pem`, owner only), made on first use. Browsers bind a subscription
@@ -40,6 +42,7 @@ RECORD_SIZE = 4096
 # server post to an address of their choosing.
 PUSH_HOSTS = ("fcm.googleapis.com", ".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
 KINDS = {"posted": "sent you a message", "followup": "wrote to you again", "answered": "answered your message"}
+IN_CHAT = {"posted": "New chat: {chat}", "followup": "Wrote in {chat}", "answered": "Replied in {chat}"}
 _B64 = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 _ACTOR = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _GIG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
@@ -264,12 +267,22 @@ class Push:
         return out
 
 
-def gig_message(kind: Any, actor: Any, gig_id: Any) -> Tuple[Optional[Dict[str, Any]], str]:
-    """The notification for a board event: who wrote, and the conversation a tap opens. Never the
-    title or the text. (message, "") or (None, why)."""
+def _plain(text: Any, limit: int) -> str:
+    """One line of printable text, at most [limit] characters."""
+    t = " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "\u2026"
+
+
+def gig_message(kind: Any, actor: Any, gig_id: Any, sender: Any = "", chat: Any = "") -> Tuple[Optional[Dict[str, Any]], str]:
+    """The notification for a board event: who wrote ([sender], the writer's display name), the
+    conversation's name ([chat]) and the conversation a tap opens. Never the message text. Without
+    the conversation's name it falls back to "<id> sent you a message". (message, "") or (None, why)."""
     if kind not in KINDS:
         return None, "kind is one of: " + ", ".join(KINDS)
     if not isinstance(gig_id, str) or not _GIG.match(gig_id):
         return None, "gig_id is not a gig id"
     who = actor if isinstance(actor, str) and _ACTOR.match(actor) else "someone"
+    name, title = _plain(sender, 60) or who, _plain(chat, 100)
+    if title:
+        return {"title": name, "body": IN_CHAT[kind].format(chat=title), "gig": gig_id}, ""
     return {"title": "sidegig", "body": f"{who} {KINDS[kind]}", "gig": gig_id}, ""

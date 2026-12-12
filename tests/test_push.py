@@ -108,6 +108,18 @@ def test_the_words_name_who_wrote_and_nothing_else():
     assert gig_message("claimed", "lee-dev", "g-1")[0] is None and gig_message("posted", "lee-dev", "../x")[0] is None
 
 
+def test_with_the_chat_name_the_words_read_like_a_chat_app():
+    # Chrome on Android hid "giannis answered your message" as possible spam (12 Dec 2026)
+    assert gig_message("answered", "giannis", "g-1", "Giannis", "Human Chat")[0] == {
+        "title": "Giannis", "body": "Replied in Human Chat", "gig": "g-1"}
+    assert gig_message("posted", "kim", "g-1", "Kim", "Plan")[0]["body"] == "New chat: Plan"
+    assert gig_message("followup", "kim", "g-1", "Kim", "Plan")[0]["body"] == "Wrote in Plan"
+    assert gig_message("followup", "kim-dev", "g-1", "", "Plan")[0]["title"] == "kim-dev"     # no name: the id
+    odd = gig_message("posted", "kim", "g-1", "Kim\n\tLee", "a\u0000b  " + "x" * 300)[0]
+    assert odd["title"] == "Kim Lee" and odd["body"].startswith("New chat: a b x") and len(odd["body"]) <= 110
+    assert odd["body"].endswith("\u2026")
+
+
 def run(setup, scenario, statuses=None, push=True):
     calls = []
 
@@ -141,7 +153,7 @@ def test_a_gig_for_a_person_reaches_every_device_they_subscribed(setup):
             assert r.status_code == 200, r.text
         assert r.json()["devices"] == 2
         # an agent posts a gig to the person; the board's event is what the caller turns into a send
-        r = await agent("POST", "/v1/call/gig_post", json={"title": "SECRET TITLE", "text": "SECRET TEXT",
+        r = await agent("POST", "/v1/call/gig_post", json={"title": "Plan for Friday", "text": "SECRET TEXT",
                                                            "to_agent": "kim"})
         gid = r.json()["gig_id"]
         r = await agent("POST", "/v1/push/send", json={"person": "kim", "kind": "posted", "actor": "lee-dev",
@@ -150,8 +162,9 @@ def test_a_gig_for_a_person_reaches_every_device_they_subscribed(setup):
                             "statuses": [201, 201]}
         assert [c["url"] for c in calls] == [laptop.endpoint, phone.endpoint]
         for c, b in zip(calls, (laptop, phone)):
-            assert json.loads(b.open(c["body"])) == {"title": "sidegig", "body": "lee-dev sent you a message",
-                                                     "gig": gid}
+            opened = json.loads(b.open(c["body"]))
+            assert opened["body"] == "New chat: Plan for Friday" and opened["gig"] == gid, opened
+            assert opened["title"] and "SECRET" not in json.dumps(opened)          # never the message text
             assert b"SECRET" not in c["body"] and "SECRET" not in json.dumps(c["headers"])
             assert c["headers"]["Content-Encoding"] == "aes128gcm" and c["headers"]["TTL"] == "86400"
             assert c["headers"]["Authorization"].startswith("vapid t=")

@@ -1072,9 +1072,22 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
             return bad
         return await push_send_to(person_id(request), {"title": "sidegig", "body": "Notifications are on."})
 
+    def sender_and_chat(request: Request, actor: Any, gig_id: Any) -> Tuple[str, str]:
+        """The writer's display name and the conversation's name, from this team's board; '' when unknown."""
+        ts = request.scope.get(TEAM_KEY)
+        sender = chat = ""
+        if ts is None:
+            return sender, chat
+        with contextlib.suppress(Exception):
+            sender = str(ts.board.agent(str(actor)).get("name") or "")
+        with contextlib.suppress(Exception):
+            chat = str(ts.board.read(str(gig_id))["meta"].get("title") or "")
+        return sender, chat
+
     async def push_send(request: Request) -> JSONResponse:
         """An agent token tells a person that a gig needs them. The server writes the words itself
-        (who wrote, nothing of what was written), so no text of the caller's choosing is sent."""
+        (who wrote and the conversation's name, never what was written), so no text of the caller's
+        choosing is sent."""
         bad = push_refusal(request, False)
         body = None if bad else await _json_object(request)
         if bad or body is None:
@@ -1085,6 +1098,8 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
         message, why = gig_message(body.get("kind"), body.get("actor"), body.get("gig_id"))
         if message is None:
             return _err(400, why)
+        sender, chat = await asyncio.to_thread(sender_and_chat, request, body.get("actor"), body.get("gig_id"))
+        message, _ = gig_message(body.get("kind"), body.get("actor"), body.get("gig_id"), sender, chat)
         return await push_send_to(person.agent, message)
 
     async def sweeper() -> None:
