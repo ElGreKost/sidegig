@@ -89,33 +89,39 @@ bool inConversation(Gig g, String id, AgentDirectory dir, {Iterable<String> also
 /// The person's own agents (kostis-dev, kostis-product): every account they may use but their own.
 Set<String> ownAgents(Me me) => {for (final a in me.canActAs) if (a != me.agent) a};
 
-/// Whether one of the person's own agents is a side of [g]. Kostis, 12 Dec 2026: signed in as the
-/// person, nothing from their own agents shows; it lives in that agent's account, which carries a
-/// count of what waits there.
+/// Whether one of the person's own agents is a side of [g].
 bool withOwnAgent(Gig g, Me me) {
   final own = ownAgents(me);
   return own.contains(g.asker) || own.contains(g.toAgent) || own.contains(g.claimedBy);
 }
 
-/// Whether [g] belongs in the list of the account [viewer]: the person sees what they take part in
-/// (and the channels their agents are in) but nothing with their own agents; an agent sees its own.
+/// Whether [id] itself is a side of [g]: it asked, it was sent the gig (itself or its person: group),
+/// or it holds it. Channels do not count here.
+bool directlyIn(Gig g, String id) =>
+    id.isNotEmpty && (g.asker == id || g.toAgent == id || g.claimedBy == id || g.toAgent == '$personPrefix$id');
+
+/// Whether [g] belongs in the list of the account [viewer]. Kostis, 12 Dec 2026: a thread between him
+/// and one of his agents is one thread both accounts have; what his agents say to anyone else (Giannis,
+/// Giannis's agents, his other agents, a channel) shows only in that agent's account, whose avatar
+/// carries a count of what waits there. So the person sees what they are a side of, and the channel
+/// talk of others in the channels their agents are in; an agent sees its own.
 bool inViewOf(Gig g, String viewer, Me me, AgentDirectory dir) {
-  if (viewer == me.agent) return inConversation(g, viewer, dir, alsoIn: me.canActAs) && !withOwnAgent(g, me);
-  return inConversation(g, viewer, dir);
+  if (viewer != me.agent) return inConversation(g, viewer, dir);
+  if (directlyIn(g, viewer)) return true;
+  return inConversation(g, viewer, dir, alsoIn: me.canActAs) && !withOwnAgent(g, me);
 }
 
 /// The clock the Older fold reads (tests set it).
 DateTime Function() chatClock = DateTime.now;
 
 /// What needs the person in the account [as] (default: the one the app is in). For the person: the
-/// server's inbox without their own agents' questions. For one of their agents: the questions it
-/// sent the person that still wait, and what was sent to it or a group it is in (open, not asked by
-/// it, held by nobody else).
+/// server's inbox. For one of their agents: the questions it sent the person that still wait, and what
+/// was sent to it or a group it is in (open, not asked by it, held by nobody else).
 List<Gig> needsYouFor(Board board, {String? as}) {
   final me = board.me;
   final v = as ?? board.viewAs;
   final inbox = needsYouGigs(board.inbox);
-  if (v == me.agent) return [for (final g in inbox) if (!withOwnAgent(g, me)) g];
+  if (v == me.agent) return inbox;
   final dir = board.directory;
   final out = <Gig>[
     for (final g in inbox)

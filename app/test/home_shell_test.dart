@@ -42,6 +42,7 @@ Board board() {
     g('g4', 'The Play upload passed', 'giannis', 'dept:dev', '2026-12-01 08:00'),
     g('g5', 'Notes for Giannis', 'kostis-dev', 'person:giannis', '2026-12-01 07:00'),
     mine,
+    g('g7', 'Giannis-dev asks my agent', 'giannis-dev', 'kostis-dev', '2026-12-01 12:40'),
   ]);
   b.inbox = InboxData.fromJson({
     'to_answer': [pr, mine],
@@ -85,8 +86,8 @@ void main() {
     expect(find.text('Giannis'), findsOneWidget);
     expect(find.text('The Play upload passed'), findsOneWidget);
     expect(find.text('Dev \u00b7 Giannis'), findsOneWidget);
-    // A number badge only on the conversation that needs me (two with giannis-dev, one needs me).
-    expect(find.byType(CountBadge), findsOneWidget);
+    // A number badge only on what needs me: one of the two with giannis-dev, and my agent's question.
+    expect(find.byType(CountBadge), findsNWidgets(2));
   });
 
   testWidgets('wide: tapping a conversation opens its thread, with no strip of others above it', (tester) async {
@@ -138,7 +139,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Activity'));
     await tester.pump();
-    expect(find.text('1 waiting'), findsOneWidget);
+    expect(find.text('2 waiting'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
     expect(find.byType(OutlinedButton), findsNothing);
     await tester.tap(find.text('PR 1230 is ready, merge or wait?'));
@@ -182,32 +183,34 @@ void main() {
 
     await tester.tap(find.byType(AccountButton));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('kostis-dev').last);
+    await tester.tap(find.byKey(const ValueKey('as:kostis-dev')));
     await tester.pumpAndSettle();
     expect(b.viewAs, 'kostis-dev');
     expect(find.text('Notes for Giannis'), findsOneWidget);
     expect(find.text('Can you check the store listing text?'), findsNothing);
   });
 
-  testWidgets('as Kostis nothing of my own agents shows; their account carries a count and I answer there',
+  testWidgets('a thread with my agent shows in both accounts; its talk with others only in its account, with a count',
       (tester) async {
     size(tester, 1300, 800);
     final b = board();
     await tester.pumpWidget(app(b));
     await tester.pump();
-    expect(find.text('My agent asks me'), findsNothing);
+    expect(find.text('My agent asks me'), findsOneWidget);
+    expect(find.text('Giannis-dev asks my agent'), findsNothing);
     // The button counts what waits in my other accounts.
     expect(find.descendant(of: find.byType(AccountButton), matching: find.text('1')), findsOneWidget);
     await tester.tap(find.byType(AccountButton));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const ValueKey('as:kostis-dev')), matching: find.text('1')), findsOneWidget);
-    await tester.tap(find.text('kostis-dev').last);
+    await tester.tap(find.byKey(const ValueKey('as:kostis-dev')));
     await tester.pumpAndSettle();
     expect(b.viewAs, 'kostis-dev');
     expect(find.text('My agent asks me'), findsOneWidget);
-    expect(needsYouFor(b).map((g) => g.id), contains('g6'));
-    // Back as Kostis, the count sits on kostis-dev and not on me.
-    expect(needsYouFor(b, as: 'kostis').map((g) => g.id), ['g1']);
+    expect(find.text('Giannis-dev asks my agent'), findsOneWidget);
+    expect(needsYouFor(b).map((g) => g.id), containsAll(['g6', 'g7']));
+    // As Kostis, I answer my agent's question myself.
+    expect(needsYouFor(b, as: 'kostis').map((g) => g.id), unorderedEquals(['g1', 'g6']));
   });
 
   testWidgets('phone: bottom tabs, the same sections, a row opens the thread as a page', (tester) async {
