@@ -15,6 +15,7 @@ const _monthsLong = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const _weekdaysShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -45,13 +46,13 @@ String relativeTime(DateTime? t) {
   return _date(t);
 }
 
-/// For list rows: "14:57" today, "Yesterday", "Saturday" this week, then "22 Nov".
+/// For list rows: "14:57" today, "Yesterday", "Sat" this week, then "22 Nov".
 String listTime(DateTime? t) {
   if (t == null) return '';
   final days = _daysAgo(t);
   if (days <= 0) return hourMinute(t);
   if (days == 1) return 'Yesterday';
-  if (days < 7) return _weekdays[t.weekday - 1];
+  if (days < 7) return _weekdaysShort[t.weekday - 1];
   return _date(t);
 }
 
