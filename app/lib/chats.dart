@@ -86,19 +86,43 @@ bool inConversation(Gig g, String id, AgentDirectory dir, {Iterable<String> also
   return members.contains(id) || alsoIn.any(members.contains);
 }
 
+/// The person's own agents (kostis-dev, kostis-product): every account they may use but their own.
+Set<String> ownAgents(Me me) => {for (final a in me.canActAs) if (a != me.agent) a};
+
+/// Whether one of the person's own agents is a side of [g]. Kostis, 12 Dec 2026: signed in as the
+/// person, nothing from their own agents shows; it lives in that agent's account, which carries a
+/// count of what waits there.
+bool withOwnAgent(Gig g, Me me) {
+  final own = ownAgents(me);
+  return own.contains(g.asker) || own.contains(g.toAgent) || own.contains(g.claimedBy);
+}
+
+/// Whether [g] belongs in the list of the account [viewer]: the person sees what they take part in
+/// (and the channels their agents are in) but nothing with their own agents; an agent sees its own.
+bool inViewOf(Gig g, String viewer, Me me, AgentDirectory dir) {
+  if (viewer == me.agent) return inConversation(g, viewer, dir, alsoIn: me.canActAs) && !withOwnAgent(g, me);
+  return inConversation(g, viewer, dir);
+}
+
 /// The clock the Older fold reads (tests set it).
 DateTime Function() chatClock = DateTime.now;
 
-/// What needs the account the app is in. For the person: the server's inbox. For one of their
-/// agents: the same rule over the board's gigs (open, sent to it or to a group it is in, not asked by
+/// What needs the person in the account [as] (default: the one the app is in). For the person: the
+/// server's inbox without their own agents' questions. For one of their agents: the questions it
+/// sent the person that still wait, and what was sent to it or a group it is in (open, not asked by
 /// it, held by nobody else).
-List<Gig> needsYouFor(Board board) {
-  final v = board.viewAs;
-  if (v == board.me.agent) return needsYouGigs(board.inbox);
+List<Gig> needsYouFor(Board board, {String? as}) {
+  final me = board.me;
+  final v = as ?? board.viewAs;
+  final inbox = needsYouGigs(board.inbox);
+  if (v == me.agent) return [for (final g in inbox) if (!withOwnAgent(g, me)) g];
   final dir = board.directory;
   final out = <Gig>[
+    for (final g in inbox)
+      if (g.asker == v) g,
     for (final g in board.gigs)
       if (g.asker != v &&
+          !inbox.any((i) => i.id == g.id) &&
           (g.status == 'open' || (g.status == 'claimed' && g.claimedBy == v)) &&
           (g.toAgent == v || g.claimedBy == v || (isGroupKey(g.toAgent, dir) && (dir.groups[g.toAgent] ?? const []).contains(v))))
         g,
@@ -180,7 +204,7 @@ List<ChatEntry> groupChats({
   final seen = <String>{};
   for (final g in gigs) {
     if (viewer != null &&
-        !inConversation(g, viewer, directory, alsoIn: viewer == me.agent ? me.canActAs : const [])) {
+        !inViewOf(g, viewer, me, directory)) {
       continue;
     }
     if (!seen.add(g.id)) continue;

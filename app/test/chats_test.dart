@@ -227,8 +227,8 @@ void main() {
             .map((e) => e.key)
             .toList();
 
-    test('as the person: my conversations and my agents\' channels, not my agent\'s talk with Giannis', () {
-      expect(keys('kostis')..sort(), ['b', 'c', 'd']);
+    test('as the person: my conversations and my agents\' channels, nothing with my own agents', () {
+      expect(keys('kostis')..sort(), ['b', 'd']);
     });
 
     test('as my agent: what it asked or was sent, and its own channels', () {

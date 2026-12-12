@@ -140,7 +140,11 @@ class _ThreadViewState extends State<ThreadView> {
   /// The account the app is in, or, where it may not write, the first of the person's own that may.
   String _pickSpeaker(GigThread? t) {
     final v = board.viewAs;
-    if (t == null || writeModeFor(board, t, v) != WriteMode.none) return v;
+    if (t == null) return v;
+    // A question one of my agents sent me is mine to answer, also from that agent's account.
+    final me = board.me.agent;
+    if (v != me && t.meta.asker == v && writeModeFor(board, t, me) == WriteMode.answerer) return me;
+    if (writeModeFor(board, t, v) != WriteMode.none) return v;
     return defaultSpeaker(board, t);
   }
 
@@ -375,7 +379,7 @@ class _ThreadViewState extends State<ThreadView> {
                 Avatar(_speaker, size: 18),
                 const SizedBox(width: 6),
                 Flexible(
-                  child: Text('as $_speaker',
+                  child: Text('as ${nameOf(_speaker, board.me, board.directory)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant)),

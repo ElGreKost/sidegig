@@ -22,6 +22,7 @@ Board board() {
     'agents': [
       {'id': 'kostis-dev', 'owner': 'kostis'},
       {'id': 'giannis', 'owner': 'giannis'},
+      {'id': 'giannis-dev', 'owner': 'giannis'},
       {'id': 'security'},
     ],
     'groups': {
@@ -30,8 +31,9 @@ Board board() {
   });
   Map<String, dynamic> g(String id, String title, String asker, String to, String updated) =>
       {'id': id, 'title': title, 'status': 'open', 'asker': asker, 'to_agent': to, 'updated': updated};
-  final pr = g('g1', 'PR 1230 is ready, merge or wait?', 'kostis-dev', 'kostis', '2026-12-01 12:00');
-  final older = g('g0', 'Fix the unread count', 'kostis-dev', 'kostis', '2026-12-01 09:00');
+  final pr = g('g1', 'PR 1230 is ready, merge or wait?', 'giannis-dev', 'kostis', '2026-12-01 12:00');
+  final older = g('g0', 'Fix the unread count', 'giannis-dev', 'kostis', '2026-12-01 09:00');
+  final mine = g('g6', 'My agent asks me', 'kostis-dev', 'person:kostis', '2026-12-01 12:30');
   b.gigs = Gig.listFrom([
     pr,
     g('g2', 'Can you check the store listing text?', 'giannis', 'kostis', '2026-12-01 11:00'),
@@ -39,9 +41,10 @@ Board board() {
     older,
     g('g4', 'The Play upload passed', 'giannis', 'dept:dev', '2026-12-01 08:00'),
     g('g5', 'Notes for Giannis', 'kostis-dev', 'person:giannis', '2026-12-01 07:00'),
+    mine,
   ]);
   b.inbox = InboxData.fromJson({
-    'to_answer': [pr],
+    'to_answer': [pr, mine],
   });
   return b;
 }
@@ -77,12 +80,12 @@ void main() {
     // Each conversation is its own row: its title, and who it is with under it.
     expect(find.text('PR 1230 is ready, merge or wait?'), findsOneWidget);
     expect(find.text('Fix the unread count'), findsOneWidget);
-    expect(find.text('kostis-dev'), findsNWidgets(2));
+    expect(find.text('giannis-dev'), findsNWidgets(2));
     expect(find.text('Can you check the store listing text?'), findsOneWidget);
     expect(find.text('Giannis'), findsOneWidget);
     expect(find.text('The Play upload passed'), findsOneWidget);
     expect(find.text('Dev \u00b7 Giannis'), findsOneWidget);
-    // A number badge only on the conversation that needs me (two with kostis-dev, one needs me).
+    // A number badge only on the conversation that needs me (two with giannis-dev, one needs me).
     expect(find.byType(CountBadge), findsOneWidget);
   });
 
@@ -161,7 +164,9 @@ void main() {
     expect(find.text('Speaking as'), findsOneWidget);
     expect(find.text('Send a test'), findsNothing);
     expect(find.text('Talk to Claude'), findsNothing);
-    await tester.tap(find.text('Sign out'));
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Log out'));
+    await tester.pumpAndSettle();
     expect(out, isTrue);
   });
 
@@ -182,6 +187,27 @@ void main() {
     expect(b.viewAs, 'kostis-dev');
     expect(find.text('Notes for Giannis'), findsOneWidget);
     expect(find.text('Can you check the store listing text?'), findsNothing);
+  });
+
+  testWidgets('as Kostis nothing of my own agents shows; their account carries a count and I answer there',
+      (tester) async {
+    size(tester, 1300, 800);
+    final b = board();
+    await tester.pumpWidget(app(b));
+    await tester.pump();
+    expect(find.text('My agent asks me'), findsNothing);
+    // The button counts what waits in my other accounts.
+    expect(find.descendant(of: find.byType(AccountButton), matching: find.text('1')), findsOneWidget);
+    await tester.tap(find.byType(AccountButton));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const ValueKey('as:kostis-dev')), matching: find.text('1')), findsOneWidget);
+    await tester.tap(find.text('kostis-dev').last);
+    await tester.pumpAndSettle();
+    expect(b.viewAs, 'kostis-dev');
+    expect(find.text('My agent asks me'), findsOneWidget);
+    expect(needsYouFor(b).map((g) => g.id), contains('g6'));
+    // Back as Kostis, the count sits on kostis-dev and not on me.
+    expect(needsYouFor(b, as: 'kostis').map((g) => g.id), ['g1']);
   });
 
   testWidgets('phone: bottom tabs, the same sections, a row opens the thread as a page', (tester) async {
