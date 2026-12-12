@@ -8,7 +8,10 @@
 // When the call ends, [finish] hands the spoken answers back as thread lines (once).
 //
 // Every call, questions or not, also has:
-//   show_table(title, markdown) -> [showTable]: a table appears in the captions while it is spoken
+//   show(parts)                 -> [showParts]: Claude's answer appears as parts (each a title and its
+//                                  markdown) while it speaks them its own way (md_parts.dart)
+//   show_table(title, markdown) -> [showTable]: a table appears in the captions (agents set up before
+//                                  show; kept so an older agent still works)
 //   ask_claude(question)        -> [ask]: a quick question to a small agent posted as a gig (code,
 //                                  skills, the board); while it works the screen says so and a soft
 //                                  sound plays, until Claude talks again
@@ -23,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import '../questions.dart';
 import 'audio_output.dart';
 import 'live_words.dart';
+import 'md_parts.dart';
 import 'md_table.dart';
 import 'platform.dart' show createCallAudio;
 import 'transcript.dart';
@@ -74,12 +78,15 @@ typedef VoiceSessionFactory = VoiceSession Function(VoiceTools tools, VoiceEvent
 /// The client tools, as the sound layer calls them. The quick ones return null when they worked,
 /// else a short reason the agent can read; [ask] returns the answer or throws with the reason.
 class VoiceTools {
-  VoiceTools(this.showQuestion, this.recordAnswer, {String? Function(String title, String markdown)? showTable, this.ask})
-      : showTable = showTable ?? ((_, _) => 'tables are not shown on this screen');
+  VoiceTools(this.showQuestion, this.recordAnswer,
+      {String? Function(String title, String markdown)? showTable, String? Function(List<CallPart> parts)? showParts, this.ask})
+      : showTable = showTable ?? ((_, _) => 'tables are not shown on this screen'),
+        showParts = showParts ?? ((_) => 'nothing is shown on this screen');
 
   final String? Function(String id) showQuestion;
   final String? Function(String id, String answer) recordAnswer;
   final String? Function(String title, String markdown) showTable;
+  final String? Function(List<CallPart> parts) showParts;
   final Future<String> Function(String question)? ask;
 }
 
@@ -94,19 +101,34 @@ const voiceSpeeds = [1.0, 1.1, 1.2];
 /// the transcript block of an open conversation.
 typedef WriteAnswers = Future<void> Function(List<String> lines);
 
-/// One line of the live captions: Claude's words or the person's, or a table Claude put on screen.
+/// One line of the live captions: Claude's words or the person's, or a card Claude put on screen (its
+/// answer as parts, or a table).
 class Caption {
-  Caption(this.fromClaude, this.text, {this.live = false, this.arrivedMs = 0}) : table = null;
+  Caption(this.fromClaude, this.text, {this.live = false, this.arrivedMs = 0})
+      : table = null,
+        parts = null;
 
   /// A table: shown whole at once, [text] is its title.
   Caption.table(String title, MdTable this.table, {this.arrivedMs = 0})
       : fromClaude = true,
         text = title,
+        parts = null,
+        live = false;
+
+  /// Claude's answer as parts: shown whole at once, [text] is the first part's title.
+  Caption.parts(List<CallPart> this.parts, {this.arrivedMs = 0})
+      : fromClaude = true,
+        text = parts.first.title,
+        table = null,
         live = false;
 
   final bool fromClaude;
   String text;
   final MdTable? table;
+  final List<CallPart>? parts;
+
+  /// A card (parts or a table), not a spoken line.
+  bool get isCard => table != null || parts != null;
 
   /// Still being built (a streaming transcript).
   bool live;
@@ -255,7 +277,7 @@ class VoiceCallController extends ChangeNotifier {
     });
     try {
       final session = _factory(
-        VoiceTools(showQuestion, recordAnswer, showTable: showTable, ask: ask),
+        VoiceTools(showQuestion, recordAnswer, showTable: showTable, showParts: showParts, ask: ask),
         VoiceEvents(
           onSpeaking: (s) {
             if (s) _agentHeard = true;
@@ -352,7 +374,7 @@ class VoiceCallController extends ChangeNotifier {
     if (claude) _agentHeard = true;
     _set(() {
       final last = captions.isEmpty ? null : captions.last;
-      if (last != null && last.fromClaude == claude && last.live && last.table == null) {
+      if (last != null && last.fromClaude == claude && last.live && !last.isCard) {
         last.text = t;
         last.live = !isFinal;
         _settle(last, t, isFinal);
@@ -393,7 +415,7 @@ class VoiceCallController extends ChangeNotifier {
     final t = withoutVoiceTags(text);
     if (t.isEmpty) return;
     for (final c in captions.reversed) {
-      if (!c.fromClaude || c.table != null) continue;
+      if (!c.fromClaude || c.isCard) continue;
       _set(() {
         c.text = t;
         c.live = false;
@@ -450,7 +472,7 @@ class VoiceCallController extends ChangeNotifier {
   /// Claude's line the voice is on: the newest line of Claude's words.
   Caption? get _speaking {
     for (final c in captions.reversed) {
-      if (c.fromClaude && c.table == null) return c;
+      if (c.fromClaude && !c.isCard) return c;
     }
     return null;
   }
@@ -574,6 +596,14 @@ class VoiceCallController extends ChangeNotifier {
     }
   }
 
+  /// Claude puts its answer on screen as parts while it speaks it. Null when shown, else why not.
+  String? showParts(List<CallPart> parts) {
+    if (parts.isEmpty) return 'nothing to show: send parts, each a short title and its markdown';
+    _agentHeard = true;
+    _set(() => _add(Caption.parts(parts, arrivedMs: clockMs)));
+    return null;
+  }
+
   /// Claude puts a table on screen while it speaks it. Null when shown, else why not.
   String? showTable(String title, String markdown) {
     final table = parseMdTable(markdown);
@@ -583,8 +613,28 @@ class VoiceCallController extends ChangeNotifier {
     return null;
   }
 
+  /// Which part of [card] Claude is saying now, from how many of its words came after the card: -1 for a
+  /// card of one part, once all parts are said, or once a newer card is up.
+  int currentPart(Caption card) {
+    final parts = card.parts;
+    if (parts == null || parts.length < 2) return -1;
+    final at = captions.indexOf(card);
+    if (at < 0) return -1;
+    var heard = 0;
+    for (final c in captions.skip(at + 1)) {
+      if (c.isCard) return -1;
+      if (c.fromClaude) heard += c.shown;
+    }
+    var upTo = 0;
+    for (var i = 0; i < parts.length; i++) {
+      upTo += parts[i].spokenWords;
+      if (heard < upTo) return i;
+    }
+    return -1;
+  }
+
   /// A quick question for the small agent on the box. While it works the screen says so and a soft
-  /// sound plays. Tables in the answer appear on screen at once. Returns the answer for Claude to say.
+  /// sound plays. The answer appears on screen as it came, so Claude only says it. Returns the answer.
   Future<String> ask(String question) async {
     final q = cleanAnswer(question);
     if (q.isEmpty) throw StateError('the question is empty');
@@ -600,14 +650,7 @@ class VoiceCallController extends ChangeNotifier {
       final answer = (await a(q)).trim();
       if (answer.isEmpty) throw StateError('the answer came back empty');
       if (!_disposed && busy) {
-        final tables = tablesIn(answer);
-        if (tables.isNotEmpty) {
-          _set(() {
-            for (final t in tables.take(3)) {
-              _add(Caption.table(q.length > 80 ? '${q.substring(0, 80)}...' : q, t, arrivedMs: clockMs));
-            }
-          });
-        }
+        _set(() => _add(Caption.parts([CallPart(q, answer)], arrivedMs: clockMs)));
       }
       return answer.length > 6000 ? '${answer.substring(0, 6000)}...' : answer;
     } finally {
@@ -685,7 +728,13 @@ class VoiceCallController extends ChangeNotifier {
     if (isOpen) {
       final block = transcriptBlock([
         for (final c in _heard)
-          (fromClaude: c.fromClaude, text: c.table == null ? c.text : 'showed a table: ${c.text}', table: c.table?.toMarkdown()),
+          (
+            fromClaude: c.fromClaude,
+            text: c.parts != null
+                ? 'showed: ${c.parts!.map((x) => x.title).where((t) => t.isNotEmpty).join(', ')}'
+                : (c.table == null ? c.text : 'showed a table: ${c.text}'),
+            table: c.parts != null ? c.parts!.map((x) => x.toMarkdown()).join('\n\n') : c.table?.toMarkdown(),
+          ),
       ], callerName);
       if (block == null) return;
       lines = [block];

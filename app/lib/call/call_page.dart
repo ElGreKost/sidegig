@@ -30,6 +30,7 @@ import '../thread_questions.dart';
 import '../widgets.dart';
 import 'audio_output.dart';
 import 'eleven_session.dart';
+import 'md_parts.dart';
 import 'md_table.dart';
 import 'platform.dart';
 import 'quick_ask.dart';
@@ -753,7 +754,7 @@ class _CaptionsState extends State<_Captions> {
       valueListenable: c.textClock,
       builder: (context, _, _) {
         final caps = c.captions;
-        final shown = [for (final cap in caps) if (cap.table != null || cap.shown > 0) cap];
+        final shown = [for (final cap in caps) if (cap.isCard || cap.shown > 0) cap];
         if (shown.isEmpty) {
           return Center(
             child: Text(c.live ? (caps.isEmpty ? 'Claude is joining.' : '') : '',
@@ -766,7 +767,12 @@ class _CaptionsState extends State<_Captions> {
           final age = shown.length - 1 - i;
           final dim = age <= 1 ? 1.0 : (age == 2 ? 0.75 : 0.55);
           final Widget line;
-          if (cap.table != null) {
+          if (cap.parts != null) {
+            line = Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: _PartsCard(parts: cap.parts!, current: c.currentPart(cap)),
+            );
+          } else if (cap.table != null) {
             line = Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _TableCard(title: cap.text, table: cap.table!));
           } else if (cap.fromClaude) {
             line = Padding(
@@ -851,12 +857,6 @@ class _TableCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const head = TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, height: 1.3);
-    const cell = TextStyle(color: Colors.white, fontSize: 14, height: 1.3);
-    Widget pad(String t, TextStyle st) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(t, style: st)),
-        );
     return Container(
       padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
       decoration: BoxDecoration(color: _sheetGrey, borderRadius: BorderRadius.circular(20)),
@@ -874,20 +874,138 @@ class _TableCard extends StatelessWidget {
                 ],
               ),
             ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Table(
-              defaultColumnWidth: const IntrinsicColumnWidth(),
-              border: const TableBorder(horizontalInside: BorderSide(color: Colors.white12)),
-              children: [
-                TableRow(
-                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white30))),
-                  children: [for (final h in table.header) pad(h, head)],
-                ),
-                for (final r in table.rows) TableRow(children: [for (final v in r) pad(v, cell)]),
-              ],
+          _MdTableView(table: table),
+        ],
+      ),
+    );
+  }
+}
+
+/// A markdown table: a header row and the rows; wide tables scroll sideways.
+class _MdTableView extends StatelessWidget {
+  const _MdTableView({required this.table});
+
+  final MdTable table;
+
+  @override
+  Widget build(BuildContext context) {
+    const head = TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, height: 1.3);
+    const cell = TextStyle(color: Colors.white, fontSize: 14, height: 1.3);
+    Widget pad(String t, TextStyle st) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(t, style: st)),
+        );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Table(
+        defaultColumnWidth: const IntrinsicColumnWidth(),
+        border: const TableBorder(horizontalInside: BorderSide(color: Colors.white12)),
+        children: [
+          TableRow(
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white30))),
+            children: [for (final h in table.header) pad(h, head)],
+          ),
+          for (final r in table.rows) TableRow(children: [for (final v in r) pad(v, cell)]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Claude's answer as parts while it speaks them: each part a small title and its markdown (headings,
+/// paragraphs, lists, tables, code), one card for the whole answer; a green bar marks the part being said.
+class _PartsCard extends StatelessWidget {
+  const _PartsCard({required this.parts, this.current = -1});
+
+  final List<CallPart> parts;
+
+  /// The part Claude is saying now, or -1.
+  final int current;
+
+  static const _saying = Color(0xFF6FD49B);
+
+  static const _body = TextStyle(color: Colors.white, fontSize: 15, height: 1.45);
+
+  static TextSpan _spans(String text, TextStyle base) => TextSpan(style: base, children: [
+        for (final s in mdSpans(text))
+          TextSpan(
+            text: s.text,
+            style: s.code
+                ? const TextStyle(fontFamily: 'monospace', fontSize: 13.5, backgroundColor: Color(0x1FFFFFFF))
+                : (s.bold ? const TextStyle(fontWeight: FontWeight.w700) : null),
+          ),
+      ]);
+
+  Widget _list(List<String> items, bool numbered) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    child: Text(numbered ? '${i + 1}.' : '\u2022', style: _body.copyWith(color: Colors.white54)),
+                  ),
+                  Expanded(child: Text.rich(_spans(items[i], _body))),
+                ],
+              ),
+            ),
+        ],
+      );
+
+  Widget _block(MdBlock b) => switch (b.kind) {
+        MdBlockKind.heading => Text.rich(_spans(b.text, _body.copyWith(fontWeight: FontWeight.w700, fontSize: 16))),
+        MdBlockKind.paragraph => Text.rich(_spans(b.text, _body)),
+        MdBlockKind.bullets => _list(b.items, false),
+        MdBlockKind.numbered => _list(b.items, true),
+        MdBlockKind.table => _MdTableView(table: b.table!),
+        MdBlockKind.code => Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(8)),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text(b.text,
+                  style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 13, height: 1.4)),
             ),
           ),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      decoration: BoxDecoration(color: _sheetGrey, borderRadius: BorderRadius.circular(20)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0) const Divider(color: Colors.white12, height: 24),
+            AnimatedContainer(
+              key: ValueKey('part-$i'),
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.only(left: 10),
+              decoration: BoxDecoration(
+                border: Border(left: BorderSide(color: i == current ? _saying : Colors.transparent, width: 3)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (parts[i].title.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(parts[i].title,
+                          style: const TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
+                  for (final b in parts[i].blocks)
+                    Padding(padding: const EdgeInsets.only(bottom: 8), child: _block(b)),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

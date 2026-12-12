@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sidegig_app/call/call_page.dart';
 import 'package:sidegig_app/call/eleven_session.dart';
 import 'package:sidegig_app/call/live_words.dart';
+import 'package:sidegig_app/call/md_parts.dart';
 import 'package:sidegig_app/call/md_table.dart';
 import 'package:sidegig_app/call/quick_ask.dart';
 import 'package:sidegig_app/call/voice_call.dart';
@@ -266,6 +267,63 @@ void main() {
           contains('Claude: Here is the plan.\nClaude: showed a table: GRO-93 plan\n| Item | Owner | Status |'));
     });
 
+    test('show puts the answer on screen as parts and into the transcript; nothing to show is refused', () async {
+      await call.start();
+      expect(voice.last!.tools.showParts(partsFrom({'parts': []})), contains('nothing to show'));
+      expect(call.captions, isEmpty);
+      final parts = partsFrom({
+        'parts': [
+          {'title': 'Plan', 'markdown': _table},
+          {'title': 'Next', 'markdown': '1. Merge\n2. Deploy'},
+        ],
+      });
+      expect(voice.last!.tools.showParts(parts), isNull);
+      final c = call.captions.single;
+      expect(c.parts, hasLength(2));
+      expect(c.isCard, isTrue);
+      final written = <List<String>>[];
+      final withSave = VoiceCallController(
+        questions: _open(),
+        sessionFactory: voice.call,
+        writeAnswers: (l) async => written.add(l),
+        audio: audio,
+      );
+      addTearDown(withSave.dispose);
+      await withSave.start();
+      voice.last!.events.onAgentText!('Here is the plan.', true);
+      voice.last!.tools.showParts(parts);
+      voice.last!.events.onAgentText!('Two things next.', true);
+      await withSave.hangUp();
+      final t = written.single.single;
+      expect(t, contains('Claude: showed: Plan, Next\n**Plan**\n| Item | Owner | Status |'));
+      expect(t, contains('**Next**\n1. Merge'));
+      expect(t, contains('Claude: Two things next.'), reason: 'speech after the card is its own line');
+    });
+
+    test('the screen marks the part Claude is saying, by the words said since the card came up', () async {
+      await call.start();
+      voice.last!.tools.showParts(partsFrom({
+        'parts': [
+          {'title': 'Plan', 'markdown': _table, 'say': 'Two items, both planned.'},
+          {'title': 'Next', 'markdown': 'Merge it, then deploy.'},
+        ],
+      }));
+      final card = call.captions.single;
+      expect(call.currentPart(card), 0);
+      void said(String words) {
+        voice.last!.events.onAgentText!(words, true);
+        final c = call.captions.last;
+        c.shownAt.addAll(List.filled(words.split(' ').length - c.shown, 0));
+      }
+
+      said('Two items, both planned.');
+      expect(call.currentPart(card), 1, reason: 'four words said: the first part is done');
+      said('Merge it, then deploy.');
+      expect(call.currentPart(card), -1, reason: 'all said');
+      voice.last!.tools.showParts(partsFrom({'parts': [{'markdown': 'x'}, {'markdown': 'y'}]}));
+      expect(call.currentPart(card), -1, reason: 'a newer card is up');
+    });
+
     test('a quick question shows Claude working with a soft sound while it is silent, then the answer', () async {
       await call.start();
       final answer = voice.last!.tools.ask!('what is on the board?');
@@ -281,7 +339,9 @@ void main() {
       expect(await answer, startsWith('Two sessions are working.'));
       expect(call.working, isNull);
       expect(audio.workingSound, isFalse);
-      expect(call.captions.where((c) => c.table != null), hasLength(1), reason: 'a table in the answer is shown');
+      final shown = call.captions.where((c) => c.parts != null).single.parts!.single;
+      expect(shown.title, 'what is on the board?');
+      expect(shown.blocks.map((b) => b.kind), [MdBlockKind.paragraph, MdBlockKind.table], reason: 'the answer is on screen as it came');
     });
 
     test('a failed quick question clears the working state and tells the agent why', () async {
@@ -409,6 +469,24 @@ void main() {
       expect(find.byType(Table), findsOneWidget);
       expect(find.text('Owner'), findsOneWidget);
       expect(find.text('Tables'), findsOneWidget);
+      await hangUp(tester);
+    });
+
+    testWidgets('parts Claude shows are one card: titles, a table, a list, bold and code', (tester) async {
+      final (v, _) = await open(tester);
+      v.last!.tools.showParts(partsFrom({
+        'parts': [
+          {'title': 'Plan', 'markdown': _table},
+          {'title': 'Next', 'markdown': '- **Merge** it\n- run `hive sync`'},
+        ],
+      }));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Plan'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.text('Owner'), findsOneWidget);
+      expect(find.textContaining('Merge it', findRichText: true), findsOneWidget);
+      expect(find.textContaining('run hive sync', findRichText: true), findsOneWidget);
       await hangUp(tester);
     });
 
