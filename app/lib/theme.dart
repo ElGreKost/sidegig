@@ -1,6 +1,7 @@
-// Look and feel of a team chat: a deep green sidebar, white and warm ivory panes, one leaf green accent.
-// Colours come from one garden palette (ink, leaf, mint, sage, ivory, graphite); type is Inter for the
-// interface and messages, Plus Jakarta Sans for headings. Both fonts ship in app/fonts (SIL OFL 1.1).
+// The GrowApps design language (growapps-app frontend/packages/growapps_brand/generated/tokens.json and
+// frontend/lib/theme.dart): an ivory ground in light and graphite in dark, white or graphite cards, one
+// green action. Plus Jakarta Sans for the interface, Newsreader for headings, Inter only for the Greek
+// and Cyrillic letters Plus Jakarta Sans lacks. The fonts ship in app/fonts (SIL OFL 1.1).
 
 import 'package:flutter/material.dart';
 
@@ -88,35 +89,37 @@ class Shell extends ThemeExtension<Shell> {
 
   static Shell of(BuildContext context) => Theme.of(context).extension<Shell>()!;
 
+  // The rail is the second plane (backgroundAlt), the list sits on the ground (background), the
+  // selected tab and row take the green tint of the active state.
   static const light = Shell(
-    sidebar: Garden.ink900,
-    sidebarText: Color(0xC7EAF1EA),
-    sidebarStrong: Colors.white,
-    sidebarMuted: Garden.sage300,
-    sidebarHover: Color(0x14FFFFFF),
-    sidebarSelected: Garden.leaf700,
-    sidebarSelectedText: Colors.white,
-    sidebarLine: Color(0x1AFFFFFF),
+    sidebar: Garden.ivory100,
+    sidebarText: Garden.sage700,
+    sidebarStrong: Garden.ink900,
+    sidebarMuted: Garden.sage700,
+    sidebarHover: Color(0x0D000000),
+    sidebarSelected: Garden.leaf100,
+    sidebarSelectedText: Garden.leaf800,
+    sidebarLine: Garden.ivory200,
     badge: Garden.bloom500,
-    pane: Colors.white,
-    hover: Garden.ivory50,
-    selectedRow: Garden.leaf50,
+    pane: Garden.ivory50,
+    hover: Color(0x0A000000),
+    selectedRow: Garden.leaf100,
     answerTint: Color(0x99EAF3E4),
     answerBar: Garden.leaf700,
     online: Garden.leaf600,
   );
 
   static const dark = Shell(
-    sidebar: Garden.soil850,
-    sidebarText: Color(0xB8EAF1EA),
-    sidebarStrong: Colors.white,
+    sidebar: Garden.graphite850,
+    sidebarText: Garden.sage300,
+    sidebarStrong: Garden.chalk50,
     sidebarMuted: Garden.sage400,
     sidebarHover: Color(0x12FFFFFF),
-    sidebarSelected: Garden.leaf700,
-    sidebarSelectedText: Colors.white,
-    sidebarLine: Color(0x14FFFFFF),
+    sidebarSelected: Color(0x246FD49B),
+    sidebarSelectedText: Garden.mint400,
+    sidebarLine: Garden.graphite600,
     badge: Garden.bloom500,
-    pane: Garden.graphite850,
+    pane: Garden.graphite900,
     hover: Color(0x0DFFFFFF),
     selectedRow: Color(0x246FD49B),
     answerTint: Color(0x166FD49B),
@@ -144,40 +147,49 @@ class StatusLook {
 class AppTheme {
   AppTheme._();
 
-  static const String uiFont = 'Inter';
-  static const String headingFont = 'PlusJakartaSans';
+  static const String uiFont = 'PlusJakartaSans';
+  static const String headingFont = 'Newsreader';
+
+  /// Plus Jakarta Sans has no Greek or Cyrillic letters: Inter draws those.
+  static const List<String> fontFallback = ['Inter'];
+
+  /// The page ground (background): ivory, graphite. White and #1C1C1C are for cards and controls.
+  static Color ground(ColorScheme cs) => cs.brightness == Brightness.dark ? Garden.graphite900 : Garden.ivory50;
 
   static ThemeData light() => _build(_lightScheme(), Shell.light);
   static ThemeData dark() => _build(_darkScheme(), Shell.dark);
 
   static ColorScheme _lightScheme() => ColorScheme.fromSeed(seedColor: Garden.leaf700).copyWith(
-        primary: Garden.leaf700,
-        onPrimary: Colors.white,
-        primaryContainer: Garden.leaf100,
-        onPrimaryContainer: Garden.leaf800,
-        secondary: Garden.sage700,
-        onSecondary: Colors.white,
-        secondaryContainer: Garden.leaf50,
-        onSecondaryContainer: Garden.ink900,
-        error: const Color(0xFFC0392B),
-        surface: Colors.white,
-        onSurface: Garden.ink900,
-        onSurfaceVariant: Garden.sage700,
-        surfaceContainerLowest: Colors.white,
-        surfaceContainerLow: Garden.ivory50,
-        surfaceContainer: const Color(0xFFEEEDE8),
-        surfaceContainerHigh: Garden.ivory100,
-        surfaceContainerHighest: Garden.ivory200,
-        outline: Garden.sage400,
-        outlineVariant: const Color(0xFFE3E2DC),
-        surfaceTint: Colors.transparent,
-        inverseSurface: Garden.ink900,
-        onInverseSurface: Garden.chalk50,
-      );
+    // accentStrong: white on it is 6.0:1 (on leaf700 only 4.2:1, under AA), so green fills and green
+    // text on the ivory ground both read.
+    primary: Garden.leaf800,
+    onPrimary: Colors.white,
+    primaryContainer: Garden.leaf100,
+    onPrimaryContainer: Garden.leaf800,
+    secondary: Garden.sage700,
+    onSecondary: Colors.white,
+    secondaryContainer: Garden.leaf50,
+    onSecondaryContainer: Garden.ink900,
+    error: const Color(0xFFBA1A1A),
+    surface: Colors.white,
+    onSurface: Garden.ink900,
+    onSurfaceVariant: Garden.sage700,
+    surfaceContainerLowest: Colors.white,
+    surfaceContainerLow: Garden.ivory50,
+    surfaceContainer: const Color(0xFFEEEDE8),
+    surfaceContainerHigh: Garden.ivory100,
+    surfaceContainerHighest: Garden.ivory200,
+    outline: Garden.sage400,
+    outlineVariant: Garden.ivory200,
+    surfaceTint: Colors.transparent,
+    inverseSurface: Garden.ink900,
+    onInverseSurface: Garden.chalk50,
+  );
 
   static ColorScheme _darkScheme() =>
       ColorScheme.fromSeed(seedColor: Garden.leaf700, brightness: Brightness.dark).copyWith(
-        primary: Garden.mint400,
+        // accentStrong in dark, with the near black ink on it (6.3:1).
+        primary: Garden.leaf600,
         onPrimary: Garden.soil900,
         primaryContainer: const Color(0xFF1E3A2A),
         onPrimaryContainer: Garden.mint300,
@@ -185,8 +197,8 @@ class AppTheme {
         onSecondary: Garden.soil900,
         secondaryContainer: const Color(0xFF1E2B22),
         onSecondaryContainer: Garden.chalk50,
-        error: const Color(0xFFF08A80),
-        surface: Garden.graphite900,
+        error: const Color(0xFFFFB4AB),
+        surface: Garden.graphite800,
         onSurface: Garden.chalk50,
         onSurfaceVariant: Garden.sage300,
         surfaceContainerLowest: const Color(0xFF0D0D0D),
@@ -195,107 +207,137 @@ class AppTheme {
         surfaceContainerHigh: Garden.graphite700,
         surfaceContainerHighest: Garden.graphite600,
         outline: const Color(0xFF5A6158),
-        outlineVariant: const Color(0xFF2A2C29),
+        outlineVariant: Garden.graphite600,
         surfaceTint: Colors.transparent,
         inverseSurface: Garden.chalk50,
         onInverseSurface: Garden.ink900,
       );
 
+  /// The accent role (active state, focus, links): leaf in light, mint in dark. Green fills use [ColorScheme.primary].
+  static Color accent(ColorScheme cs) => cs.brightness == Brightness.dark ? Garden.mint400 : Garden.leaf700;
+
+  // Sizes from the GrowApps theme: headings in Newsreader (32/1.2/700, 19/1.3/600), body 16/1.6 and 14/1.5,
+  // nothing under 12. Names, rows and labels stay in Plus Jakarta Sans.
   static TextTheme _text(TextTheme base, ColorScheme cs) {
-    TextStyle h(TextStyle? s, double size, FontWeight w, {double ls = -0.2}) =>
-        (s ?? const TextStyle()).copyWith(fontFamily: headingFont, fontSize: size, fontWeight: w, letterSpacing: ls);
+    TextStyle h(TextStyle? s, double size, FontWeight w, double height, {double ls = -0.2}) => (s ?? const TextStyle())
+        .copyWith(fontFamily: headingFont, fontSize: size, fontWeight: w, height: height, letterSpacing: ls);
     TextStyle u(TextStyle? s, double size, FontWeight w, {double height = 1.4, double ls = 0}) =>
         (s ?? const TextStyle()).copyWith(fontSize: size, fontWeight: w, height: height, letterSpacing: ls);
     return base
         .copyWith(
-          headlineMedium: h(base.headlineMedium, 26, FontWeight.w800, ls: -0.6),
-          headlineSmall: h(base.headlineSmall, 22, FontWeight.w800, ls: -0.4),
-          titleLarge: h(base.titleLarge, 19, FontWeight.w800, ls: -0.3),
-          titleMedium: h(base.titleMedium, 16, FontWeight.w700),
+          headlineMedium: h(base.headlineMedium, 32, FontWeight.w700, 1.2, ls: -0.5),
+          headlineSmall: h(base.headlineSmall, 24, FontWeight.w700, 1.25, ls: -0.3),
+          titleLarge: h(base.titleLarge, 19, FontWeight.w600, 1.3),
+          titleMedium: u(base.titleMedium, 16, FontWeight.w700, height: 1.35),
           titleSmall: u(base.titleSmall, 14, FontWeight.w600, height: 1.35),
-          bodyLarge: u(base.bodyLarge, 15, FontWeight.w400, height: 1.47),
-          bodyMedium: u(base.bodyMedium, 14, FontWeight.w400, height: 1.45),
+          bodyLarge: u(base.bodyLarge, 16, FontWeight.w400, height: 1.6),
+          bodyMedium: u(base.bodyMedium, 14, FontWeight.w400, height: 1.5),
           bodySmall: u(base.bodySmall, 12.5, FontWeight.w400, height: 1.4),
           labelLarge: u(base.labelLarge, 14, FontWeight.w600, height: 1.3),
           labelMedium: u(base.labelMedium, 13, FontWeight.w600, height: 1.3),
-          labelSmall: u(base.labelSmall, 11.5, FontWeight.w600, height: 1.3, ls: 0.1),
+          labelSmall: u(base.labelSmall, 12, FontWeight.w600, height: 1.3, ls: 0.1),
         )
         .apply(bodyColor: cs.onSurface, displayColor: cs.onSurface);
   }
 
   static ThemeData _build(ColorScheme cs, Shell shell) {
-    final base = ThemeData(colorScheme: cs, useMaterial3: true, fontFamily: uiFont);
+    final dark = cs.brightness == Brightness.dark;
+    final base = ThemeData(colorScheme: cs, useMaterial3: true, fontFamily: uiFont, fontFamilyFallback: fontFallback);
     final text = _text(base.textTheme, cs);
     final r8 = BorderRadius.circular(8);
     final rounded8 = RoundedRectangleBorder(borderRadius: r8);
-    final edge = BorderSide(color: cs.outline.withValues(alpha: 0.5));
+    // Edges are a black (white in dark) wash, as in the GrowApps theme: 0.18 for inputs, 0.25 for outlined buttons.
+    final scrim = dark ? Colors.white : Colors.black;
+    final edge = BorderSide(color: scrim.withValues(alpha: dark ? 0.12 : 0.18));
+    final buttonEdge = BorderSide(color: scrim.withValues(alpha: dark ? 0.15 : 0.25));
 
     return base.copyWith(
-      scaffoldBackgroundColor: cs.surface,
+      scaffoldBackgroundColor: ground(cs),
       textTheme: text,
       extensions: [shell],
       appBarTheme: AppBarTheme(
-        backgroundColor: cs.surface,
+        backgroundColor: ground(cs),
         foregroundColor: cs.onSurface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: text.titleMedium,
       ),
+      // A card is white (#1C1C1C in dark) with a hairline and no shadow.
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
-        color: cs.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: cs.outlineVariant)),
+        color: cs.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: cs.outlineVariant),
+        ),
       ),
       dividerTheme: DividerThemeData(color: cs.outlineVariant, thickness: 1, space: 1),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
-        fillColor: cs.surfaceContainerLowest,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        hintStyle: text.bodyMedium?.copyWith(color: cs.onSurfaceVariant.withValues(alpha: 0.8)),
+        fillColor: scrim.withValues(alpha: dark ? 0.03 : 0.04),
+        contentPadding: const EdgeInsets.all(16),
+        hintStyle: text.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
         border: OutlineInputBorder(borderRadius: r8, borderSide: edge),
         enabledBorder: OutlineInputBorder(borderRadius: r8, borderSide: edge),
-        focusedBorder: OutlineInputBorder(borderRadius: r8, borderSide: BorderSide(color: cs.primary, width: 1.5)),
-        disabledBorder: OutlineInputBorder(borderRadius: r8, borderSide: BorderSide(color: cs.outlineVariant)),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: r8,
+          borderSide: BorderSide(color: accent(cs), width: 1.5),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: r8,
+          borderSide: BorderSide(color: cs.outlineVariant),
+        ),
       ),
+      // The one green action: accentStrong fill, radius 14, 24 by 16, bold. Disabled is the same fill at 0.4.
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(minimumSize: const Size(0, 40), shape: rounded8, textStyle: text.labelLarge),
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled) ? cs.primary.withValues(alpha: 0.4) : null,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled) ? cs.onPrimary.withValues(alpha: 0.6) : null,
+          ),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 24, vertical: 16)),
+          shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+          textStyle: WidgetStatePropertyAll(text.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+        ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: rounded8,
           foregroundColor: cs.onSurface,
-          side: edge,
+          side: buttonEdge,
           textStyle: text.labelLarge,
         ),
       ),
-      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(shape: rounded8, textStyle: text.labelLarge)),
-      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: rounded8)),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(shape: rounded8, foregroundColor: cs.primary, textStyle: text.labelLarge),
+      ),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: const CircleBorder())),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: cs.primary,
         foregroundColor: cs.onPrimary,
         elevation: 2,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        shape: rounded8,
-        backgroundColor: cs.inverseSurface,
-        contentTextStyle: text.bodyMedium?.copyWith(color: cs.onInverseSurface),
-      ),
       dialogTheme: DialogThemeData(
         backgroundColor: cs.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         titleTextStyle: text.titleLarge,
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: cs.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 6,
-        shape: RoundedRectangleBorder(borderRadius: r8, side: BorderSide(color: cs.outlineVariant)),
+        shape: RoundedRectangleBorder(
+          borderRadius: r8,
+          side: BorderSide(color: cs.outlineVariant),
+        ),
         textStyle: text.bodyMedium,
       ),
       tooltipTheme: TooltipThemeData(

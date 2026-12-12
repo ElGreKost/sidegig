@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../board.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 class NewConversationScreen extends StatefulWidget {
@@ -209,12 +210,13 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    // The form sits in its own Scaffold so SnackBars show above the dialog.
+    // The form sits in its own Scaffold: its app bar and body, inside the dialog or as a page.
+    final paper = widget.asDialog ? cs.surface : AppTheme.ground(cs);
     final scaffold = Scaffold(
-      backgroundColor: cs.surface,
+      backgroundColor: paper,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        backgroundColor: cs.surface,
+        backgroundColor: paper,
         toolbarHeight: 64,
         titleSpacing: widget.asDialog ? 24 : 4,
         leading: widget.asDialog

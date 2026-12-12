@@ -80,9 +80,16 @@ class _HomeShellState extends State<HomeShell> {
         if (!mounted) return;
         _open(link.gigId);
         if (link.call) {
-          Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => CallPage(board: board, gigId: link.gigId, sessionFactory: widget.sessionFactory, audio: widget.callAudio),
-          ));
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => CallPage(
+                board: board,
+                gigId: link.gigId,
+                sessionFactory: widget.sessionFactory,
+                audio: widget.callAudio,
+              ),
+            ),
+          );
         }
       });
     }
@@ -128,7 +135,11 @@ class _HomeShellState extends State<HomeShell> {
         if (toChat && _tab != HomeTab.groups) _tab = HomeTab.chat;
       });
     } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatThreadPage(board: board, gigId: gigId)));
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatThreadPage(board: board, gigId: gigId),
+        ),
+      );
     }
   }
 
@@ -138,7 +149,7 @@ class _HomeShellState extends State<HomeShell> {
       _open(g.id);
     } else {
       // A group nobody has written to yet: the only thing to do is to start a message.
-      _newConversation(e.key);
+      _newConversation(e.who);
     }
   }
 
@@ -150,10 +161,12 @@ class _HomeShellState extends State<HomeShell> {
         builder: (_) => NewConversationScreen(board: board, asDialog: true, initialTo: to),
       );
     } else {
-      id = await Navigator.of(context).push<String>(MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => NewConversationScreen(board: board, initialTo: to),
-      ));
+      id = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => NewConversationScreen(board: board, initialTo: to),
+        ),
+      );
     }
     if (id != null && mounted) _open(id);
   }
@@ -170,7 +183,10 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _search() async {
-    final id = await showDialog<String>(context: context, builder: (_) => QuickSwitcher(board: board));
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => QuickSwitcher(board: board),
+    );
     if (id != null && mounted) _open(id);
   }
 
@@ -181,31 +197,31 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _pane(HomeTab t) => switch (t) {
-        HomeTab.activity => ActivityPane(
-            board: board,
-            selectedGigId: _selectedGigId,
-            onOpen: (id) => _open(id, toChat: true),
-          ),
-        HomeTab.chat || HomeTab.groups => ChatListPane(
-            board: board,
-            pins: _pins,
-            selectedGigId: _selectedGigId,
-            onlyGroups: t == HomeTab.groups,
-            showShortcut: _wide,
-            onOpen: _openEntry,
-            onNew: _newConversation,
-            onSearch: _search,
-            onCall: _callClaude,
-            callBusy: _callStarting,
-          ),
-        HomeTab.you => YouPane(
-            board: board,
-            onSignOut: widget.onSignOut,
-            onCall: _callClaude,
-            callBusy: _callStarting,
-            push: _push,
-          ),
-      };
+    HomeTab.activity => ActivityPane(
+      board: board,
+      selectedGigId: _selectedGigId,
+      onOpen: (id) => _open(id, toChat: true),
+    ),
+    HomeTab.chat || HomeTab.groups => ChatListPane(
+      board: board,
+      pins: _pins,
+      selectedGigId: _selectedGigId,
+      onlyGroups: t == HomeTab.groups,
+      showShortcut: _wide,
+      onOpen: _openEntry,
+      onNew: _newConversation,
+      onSearch: _search,
+      onCall: _callClaude,
+      callBusy: _callStarting,
+    ),
+    HomeTab.you => YouPane(
+      board: board,
+      onSignOut: widget.onSignOut,
+      onCall: _callClaude,
+      callBusy: _callStarting,
+      push: _push,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -216,10 +232,12 @@ class _HomeShellState extends State<HomeShell> {
       },
       child: Focus(
         autofocus: true,
-        child: LayoutBuilder(builder: (context, constraints) {
-          _wide = constraints.maxWidth >= _wideBreakpoint;
-          return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
-        }),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            _wide = constraints.maxWidth >= _wideBreakpoint;
+            return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
+          },
+        ),
       ),
     );
   }
@@ -234,12 +252,8 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           ListenableBuilder(
             listenable: board,
-            builder: (context, _) => NavRail(
-              tab: _tab,
-              onTab: (t) => setState(() => _tab = t),
-              badges: _badges(),
-              live: board.live,
-            ),
+            builder: (context, _) =>
+                NavRail(tab: _tab, onTab: (t) => setState(() => _tab = t), badges: _badges(), live: board.live),
           ),
           if (_tab == HomeTab.you)
             Expanded(child: _pane(HomeTab.you))
@@ -253,7 +267,7 @@ class _HomeShellState extends State<HomeShell> {
                       title: 'Pick a conversation',
                       body: 'Choose one from the list to read it and join in, or start a new one with the pencil.',
                     )
-                  : ChatThread(board: board, gigId: id, onPick: (g) => setState(() => _selectedGigId = g)),
+                  : ChatThread(board: board, gigId: id),
             ),
           ],
         ],
@@ -265,10 +279,7 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: IndexedStack(
-          index: _tab.index,
-          children: [for (final t in HomeTab.values) _pane(t)],
-        ),
+        child: IndexedStack(index: _tab.index, children: [for (final t in HomeTab.values) _pane(t)]),
       ),
       bottomNavigationBar: ListenableBuilder(
         listenable: board,
@@ -300,11 +311,13 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
 
   List<Gig> _matches() {
     final q = _query.text.trim().toLowerCase();
-    final gigs = widget.board.gigs.where((g) =>
-        q.isEmpty ||
-        g.title.toLowerCase().contains(q) ||
-        g.asker.toLowerCase().contains(q) ||
-        g.toAgent.toLowerCase().contains(q));
+    final gigs = widget.board.gigs.where(
+      (g) =>
+          q.isEmpty ||
+          g.title.toLowerCase().contains(q) ||
+          g.asker.toLowerCase().contains(q) ||
+          g.toAgent.toLowerCase().contains(q),
+    );
     return gigs.take(30).toList();
   }
 
@@ -364,9 +377,11 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
               child: matches.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text('No conversation matches.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                      child: Text(
+                        'No conversation matches.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                      ),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -394,8 +409,12 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(g.title,
-                                            maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                                        Text(
+                                          g.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleSmall,
+                                        ),
                                         RouteLine(from: g.asker, to: g.toAgent),
                                       ],
                                     ),
@@ -413,8 +432,10 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
             Container(
               color: cs.surfaceContainerLow,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Text('↑ ↓ to move  ·  Enter to open  ·  Esc to close',
-                  style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
+              child: Text(
+                '↑ ↓ to move  ·  Enter to open  ·  Esc to close',
+                style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+              ),
             ),
           ],
         ),

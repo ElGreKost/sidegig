@@ -211,7 +211,7 @@ class _ThreadViewState extends State<ThreadView> {
 
     final canClose = t != null && _modeFor(t) == WriteMode.asker && !t.meta.isClosed;
     return ColoredBox(
-      color: cs.surface,
+      color: AppTheme.ground(cs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -491,10 +491,10 @@ class _ThreadViewState extends State<ThreadView> {
               builder: (context, child) => Container(
                 decoration: BoxDecoration(
                   color: cs.surface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: _focus.hasFocus ? cs.onSurface.withValues(alpha: 0.45) : cs.outline.withValues(alpha: 0.45),
-                    width: _focus.hasFocus ? 1.3 : 1,
+                    color: _focus.hasFocus ? AppTheme.accent(cs) : cs.outline.withValues(alpha: 0.45),
+                    width: _focus.hasFocus ? 1.5 : 1,
                   ),
                   boxShadow: _focus.hasFocus
                       ? [BoxShadow(color: cs.onSurface.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, 2))]
@@ -663,7 +663,7 @@ class _MessageRowState extends State<_MessageRow> {
                   padding: const EdgeInsets.only(top: 3),
                   child: Text(hourMinute(time),
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 10.5)),
+                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
                 )
               : null),
     );
@@ -693,7 +693,6 @@ class _MessageRowState extends State<_MessageRow> {
                         Text('Answer',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: cs.brightness == Brightness.dark ? Garden.soil900 : Colors.white,
-                              fontSize: 10.5,
                             )),
                       ],
                     ),
@@ -760,7 +759,7 @@ class _StatusRow extends StatelessWidget {
               TextSpan(children: [
                 if (who.isNotEmpty) TextSpan(text: '$who  ', style: muted?.copyWith(fontWeight: FontWeight.w600)),
                 TextSpan(text: m.text.isEmpty ? '' : m.text),
-                if (time.isNotEmpty) TextSpan(text: '   $time', style: muted?.copyWith(fontSize: 11.5)),
+                if (time.isNotEmpty) TextSpan(text: '   $time', style: muted?.copyWith(fontSize: 12)),
               ]),
               style: muted,
             ),

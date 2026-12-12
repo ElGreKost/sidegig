@@ -1,5 +1,7 @@
-// The chat list as a messenger shows it: one row per counterpart (a person, an agent or a group),
-// not one row per gig. Pure functions over the existing models, so the rules are testable.
+// The chat list: one row per conversation (gig), the way a chat app lists its sessions, with the
+// counterpart (a person, an agent or a group) under the title. Kostis, 12 Dec 2026: conversations
+// stacked as chips above one counterpart's thread were hard to use. Pure functions over the existing
+// models, so the rules are testable.
 //
 //   needs you   a gig the server's inbox lists for the person (sent to them or to a group they are
 //               in, and waiting for an answer), plus every extra inbox section
@@ -14,18 +16,34 @@ enum ChatKind { person, agent, group }
 /// Groups of the form `person:<name>` stand for one person's agents; they are people, not groups.
 const personPrefix = 'person:';
 
-/// One row of the chat list: everything the person has with one counterpart.
+/// One row of the chat list: one conversation, or a board group nobody has written to yet.
 class ChatEntry {
-  ChatEntry({required this.key, required this.kind, required this.name, required this.gigs, required this.needing});
+  ChatEntry({
+    required this.key,
+    required this.kind,
+    required this.name,
+    required this.who,
+    required this.whoName,
+    required this.gigs,
+    required this.needing,
+  });
 
-  /// The counterpart's id, or the group key (`dept:dev`).
+  /// The row's own key: the gig id, or the group key (`dept:dev`) for an empty group.
   final String key;
+
+  /// What kind of counterpart the conversation is with.
   final ChatKind kind;
 
-  /// What the row shows as its name.
+  /// What the row shows as its title: the conversation's title.
   final String name;
 
-  /// Every gig with this counterpart, newest first. Empty for a group nobody has written to yet.
+  /// The counterpart's id, or the group key: who a new message from this row goes to.
+  final String who;
+
+  /// The counterpart's name, shown under the title and in the avatar.
+  final String whoName;
+
+  /// The row's gig (one), or none for a group nobody has written to yet.
   final List<Gig> gigs;
 
   /// The gigs among [gigs] that need the person, newest first.
@@ -69,12 +87,12 @@ String groupLabel(String key) {
 /// Ids that are people, not agent sessions: the signed-in person, the owners of agents and the
 /// names behind `person:` groups.
 Set<String> peopleIds(Me me, AgentDirectory dir) => {
-      if (me.agent.isNotEmpty) me.agent,
-      for (final a in dir.agents)
-        if (a.owner.isNotEmpty) a.owner,
-      for (final k in dir.groups.keys)
-        if (k.startsWith(personPrefix)) k.substring(personPrefix.length),
-    };
+  if (me.agent.isNotEmpty) me.agent,
+  for (final a in dir.agents)
+    if (a.owner.isNotEmpty) a.owner,
+  for (final k in dir.groups.keys)
+    if (k.startsWith(personPrefix)) k.substring(personPrefix.length),
+};
 
 /// Who the person is talking to in [g]: a group when it is sent to one, else the other side.
 /// A gig sent to the person, or to one of their agents by someone else, is with the asker; a gig
@@ -106,8 +124,8 @@ String displayName(String id, AgentDirectory dir, {ChatKind? kind}) {
 
 String _capital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-/// Groups [gigs] by counterpart. One entry per person, agent or group, newest activity first;
-/// board groups nobody wrote to yet come last, so they can still be reached.
+/// One entry per conversation, newest activity first; board groups nobody wrote to yet come last, so
+/// they can still be reached.
 List<ChatEntry> groupChats({
   required List<Gig> gigs,
   required Set<String> needsYouIds,
@@ -115,30 +133,33 @@ List<ChatEntry> groupChats({
   required AgentDirectory directory,
 }) {
   final people = peopleIds(me, directory);
-  final byKey = <String, List<Gig>>{};
-  final kinds = <String, ChatKind>{};
+  final out = <ChatEntry>[];
+  final written = <String>{};
+  final seen = <String>{};
   for (final g in gigs) {
+    if (!seen.add(g.id)) continue;
     final c = chatOf(g, me, directory, people);
-    byKey.putIfAbsent(c.key, () => []).add(g);
-    kinds.putIfAbsent(c.key, () => c.kind);
+    written.add(c.key);
+    final whoName = displayName(c.key, directory, kind: c.kind);
+    out.add(
+      ChatEntry(
+        key: g.id,
+        kind: c.kind,
+        name: g.title.trim().isEmpty ? whoName : g.title,
+        who: c.key,
+        whoName: whoName,
+        gigs: [g],
+        needing: needsYouIds.contains(g.id) && !g.isClosed ? [g] : const [],
+      ),
+    );
   }
   for (final k in directory.groups.keys) {
-    if (k.startsWith(personPrefix)) continue;
-    byKey.putIfAbsent(k, () => []);
-    kinds.putIfAbsent(k, () => ChatKind.group);
+    if (k.startsWith(personPrefix) || written.contains(k)) continue;
+    final label = displayName(k, directory, kind: ChatKind.group);
+    out.add(
+      ChatEntry(key: k, kind: ChatKind.group, name: label, who: k, whoName: label, gigs: const [], needing: const []),
+    );
   }
-  final out = <ChatEntry>[];
-  byKey.forEach((key, list) {
-    list.sort(Gig.byNewest);
-    final kind = kinds[key]!;
-    out.add(ChatEntry(
-      key: key,
-      kind: kind,
-      name: displayName(key, directory, kind: kind),
-      gigs: list,
-      needing: list.where((g) => needsYouIds.contains(g.id) && !g.isClosed).toList(),
-    ));
-  });
   out.sort((a, b) {
     final ta = a.lastActivity, tb = b.lastActivity;
     if (ta != null && tb != null) return tb.compareTo(ta);
@@ -152,15 +173,19 @@ List<ChatEntry> groupChats({
 /// The board's gigs plus any inbox gig the capped list missed.
 List<Gig> boardGigs(Board board) {
   final seen = {for (final g in board.gigs) g.id};
-  return [...board.gigs, for (final g in needsYouGigs(board.inbox)) if (seen.add(g.id)) g];
+  return [
+    ...board.gigs,
+    for (final g in needsYouGigs(board.inbox))
+      if (seen.add(g.id)) g,
+  ];
 }
 
 List<ChatEntry> chatsFor(Board board) => groupChats(
-      gigs: boardGigs(board),
-      needsYouIds: {for (final g in needsYouGigs(board.inbox)) g.id},
-      me: board.me,
-      directory: board.directory,
-    );
+  gigs: boardGigs(board),
+  needsYouIds: {for (final g in needsYouGigs(board.inbox)) g.id},
+  me: board.me,
+  directory: board.directory,
+);
 
 /// The entry that holds [gigId], or null.
 ChatEntry? entryHolding(List<ChatEntry> entries, String? gigId) {
@@ -186,12 +211,12 @@ class ChatSections {
 }
 
 bool passesFilter(ChatEntry e, ChatFilter? f, bool Function(String gigId) isUnread) => switch (f) {
-      null => true,
-      ChatFilter.unread => e.hasUnread(isUnread),
-      ChatFilter.people => e.kind == ChatKind.person,
-      ChatFilter.agents => e.kind == ChatKind.agent,
-      ChatFilter.groups => e.kind == ChatKind.group,
-    };
+  null => true,
+  ChatFilter.unread => e.hasUnread(isUnread),
+  ChatFilter.people => e.kind == ChatKind.person,
+  ChatFilter.agents => e.kind == ChatKind.agent,
+  ChatFilter.groups => e.kind == ChatKind.group,
+};
 
 ChatSections sectionChats(
   List<ChatEntry> entries, {
@@ -225,9 +250,13 @@ String gigLine(Gig g, ChatKind kind, Me me, AgentDirectory dir) {
   return '$who: ${g.title}';
 }
 
-/// One line under a row's name: the title of the gig the row opens.
+/// One line under a row's title: who the conversation is with. In a group it adds who started it
+/// ("Dev · Giannis", "Dev · You").
 String chatPreview(ChatEntry e, Me me, AgentDirectory dir) {
   final g = e.openGig;
-  if (g == null) return e.kind == ChatKind.group ? 'No messages yet' : '';
-  return gigLine(g, e.kind, me, dir);
+  if (g == null) return e.kind == ChatKind.group ? 'No messages yet' : e.whoName;
+  if (e.kind != ChatKind.group || g.asker.isEmpty) return e.whoName;
+  final isPerson = peopleIds(me, dir).contains(g.asker);
+  final by = me.owns(g.asker) ? 'You' : displayName(g.asker, dir, kind: isPerson ? ChatKind.person : ChatKind.agent);
+  return '${e.whoName} \u00b7 $by';
 }
