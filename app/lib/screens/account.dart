@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../board.dart';
-import '../chats.dart' show inViewOf, needsYouFor;
+import '../chats.dart' show inViewOf, newNeedsYouFor;
 import '../notify/push.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -141,7 +141,7 @@ class _AccountButtonState extends State<AccountButton> {
         // with others (a thread with the person shows in both accounts, so it is not counted twice).
         final waiting = {
           for (final id in me.canActAs)
-            id: needsYouFor(board, as: id).where((g) => !inViewOf(g, current, me, board.directory)).length,
+            id: newNeedsYouFor(board, as: id).where((g) => !inViewOf(g, current, me, board.directory)).length,
         };
         final elsewhere = waiting.entries.where((e) => e.key != current).fold<int>(0, (s, e) => s + e.value);
         return MenuAnchor(

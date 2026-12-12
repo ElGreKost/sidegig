@@ -219,13 +219,21 @@ void main() {
     final b = board();
     await tester.pumpWidget(app(b));
     await tester.pump();
+    final tabCounts = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_NavItem' && ((w as dynamic).badge as int) > 0);
     expect(find.byType(CountBadge), findsNWidgets(2));
+    expect(tabCounts, findsWidgets);
     await tester.tap(find.text('PR 1230 is ready, merge or wait?'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('My agent asks me'));
     await tester.pumpAndSettle();
-    // Both were opened: no count on either, though both still need me and head the list.
+    // Both were opened: no count on the rows or on the Activity and Chat tabs, though both still
+    // need me, head the list and stay on Activity.
     expect(find.byType(CountBadge), findsNothing);
+    expect(tabCounts, findsNothing);
+    await tester.tap(find.text('Activity').first);
+    await tester.pumpAndSettle();
+    expect(find.text('2 waiting'), findsOneWidget);
     final pr = b.gigs.firstWhere((g) => g.id == 'g1');
     expect(b.openedSinceChange(pr), isTrue);
     final prefs = await SharedPreferences.getInstance();
