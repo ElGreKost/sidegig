@@ -131,7 +131,7 @@ class _ActivityRowState extends State<_ActivityRow> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final shell = Shell.of(context);
-    final bg = widget.selected ? shell.selectedRow : (_hover ? shell.hover : cs.surfaceContainerLowest);
+    final bg = widget.selected ? shell.selectedRow : (_hover ? shell.hover : Colors.transparent);
     final unread = widget.board.isUnread(widget.gig.id) && !widget.selected;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),

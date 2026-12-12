@@ -165,7 +165,7 @@ class _ChatListPaneState extends State<ChatListPane> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(borderRadius: BorderRadius.circular(4), border: Border.all(color: cs.outlineVariant)),
-                    child: Text('Ctrl K', style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 10.5)),
+                    child: Text('Ctrl K', style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
                   ),
               ],
             ),
@@ -367,7 +367,7 @@ class ChatAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final edge = ground ?? cs.surface;
+    final edge = ground ?? AppTheme.ground(cs);
     if (kind == ChatKind.group) return GroupAvatar(id, size: size, ground: edge);
     final online = board.agent(id)?.online;
     final avatar = Avatar(id, size: size, label: name, round: kind == ChatKind.person);
@@ -605,7 +605,7 @@ class CountBadge extends StatelessWidget {
         widthFactor: 1,
         heightFactor: 1,
         child: Text('$count',
-            style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700, fontSize: 11, height: 1.1)),
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700, fontSize: 12, height: 1.1)),
       ),
     );
   }

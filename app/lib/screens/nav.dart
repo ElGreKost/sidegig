@@ -54,7 +54,7 @@ class NavRail extends StatelessWidget {
         child: Column(
           children: [
             const SizedBox(height: 18),
-            const BrandMark(size: 28, color: Garden.mint400),
+            BrandMark(size: 28, color: AppTheme.accent(Theme.of(context).colorScheme)),
             const SizedBox(height: 22),
             for (final t in HomeTab.values)
               Padding(
@@ -85,7 +85,7 @@ class NavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      decoration: BoxDecoration(color: cs.surface, border: Border(top: BorderSide(color: cs.outlineVariant))),
+      decoration: BoxDecoration(color: Shell.of(context).sidebar, border: Border(top: BorderSide(color: cs.outlineVariant))),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -127,7 +127,7 @@ class _NavItemState extends State<_NavItem> {
     final shell = Shell.of(context);
     final sel = widget.selected;
     final rail = widget.rail;
-    final fg = rail ? (sel ? Colors.white : shell.sidebarText) : (sel ? cs.primary : cs.onSurfaceVariant);
+    final fg = rail ? (sel ? shell.sidebarSelectedText : shell.sidebarText) : (sel ? cs.primary : cs.onSurfaceVariant);
     final tile = rail
         ? (sel ? shell.sidebarSelected : (_hover ? shell.sidebarHover : Colors.transparent))
         : (_hover && !sel ? shell.hover : Colors.transparent);
@@ -146,12 +146,12 @@ class _NavItemState extends State<_NavItem> {
               decoration: BoxDecoration(
                 color: shell.badge,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: rail ? shell.sidebar : cs.surface, width: 1.5),
+                border: Border.all(color: shell.sidebar, width: 1.5),
               ),
               child: Text(
                 '${widget.badge}',
                 textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall?.copyWith(color: Colors.white, fontSize: 10, height: 1.2, fontWeight: FontWeight.w700),
+                style: theme.textTheme.labelSmall?.copyWith(color: Colors.white, fontSize: 12, height: 1.1, fontWeight: FontWeight.w700),
               ),
             ),
           ),
@@ -169,7 +169,7 @@ class _NavItemState extends State<_NavItem> {
           icon,
           const SizedBox(height: 3),
           Text(widget.tab.label,
-              style: theme.textTheme.labelSmall?.copyWith(color: fg, fontSize: 11, fontWeight: sel ? FontWeight.w700 : FontWeight.w600)),
+              style: theme.textTheme.labelSmall?.copyWith(color: fg, fontSize: 12, fontWeight: sel ? FontWeight.w700 : FontWeight.w600)),
         ],
       ),
     );
@@ -194,8 +194,8 @@ class _NavItemState extends State<_NavItem> {
                       Container(
                         width: 3,
                         height: 28,
-                        decoration: const BoxDecoration(
-                          color: Garden.mint400,
+                        decoration: BoxDecoration(
+                          color: shell.sidebarSelectedText,
                           borderRadius: BorderRadius.only(topRight: Radius.circular(3), bottomRight: Radius.circular(3)),
                         ),
                       ),
