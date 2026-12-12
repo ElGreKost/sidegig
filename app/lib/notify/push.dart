@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
-import 'push_browser.dart';
 
 export 'push_browser.dart' show createPushBrowser;
 
