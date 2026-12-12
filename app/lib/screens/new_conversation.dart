@@ -36,7 +36,7 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
   @override
   void initState() {
     super.initState();
-    _speaker = board.me.agent;
+    _speaker = board.viewAs; // the account the app is in writes
     _to = widget.initialTo;
     if (board.directory.agents.isEmpty) board.refreshAgents();
   }
@@ -81,7 +81,6 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
       listenable: board,
       builder: (context, _) {
         final recipients = board.recipients;
-        final me = board.me;
         return Form(
           key: _form,
           child: ListView(
@@ -142,21 +141,6 @@ class _NewConversationScreenState extends State<NewConversationScreen> {
                 validator: _required,
               ),
               const SizedBox(height: 18),
-              _label('Speak as'),
-              DropdownButtonFormField<String>(
-                initialValue: me.canActAs.contains(_speaker) ? _speaker : me.agent,
-                isExpanded: true,
-                style: theme.textTheme.bodyMedium,
-                decoration: const InputDecoration(),
-                items: [
-                  for (final id in me.canActAs)
-                    DropdownMenuItem(
-                      value: id,
-                      child: Row(children: [Avatar(id, size: 22), const SizedBox(width: 10), Flexible(child: Text(id))]),
-                    ),
-                ],
-                onChanged: _sending ? null : (v) => setState(() => _speaker = v ?? me.agent),
-              ),
               const SizedBox(height: 26),
               Row(
                 children: [

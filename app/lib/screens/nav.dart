@@ -1,4 +1,4 @@
-// The four places of the app: Activity, Chat, Groups, You. A slim icon rail on wide screens and a
+// The three places of the app: Activity, Chat, Groups, and the account button at the end. A slim icon rail on wide screens and a
 // bottom tab bar on phones, both built from the same item. A count badge marks what needs the person.
 
 import 'package:flutter/material.dart';
@@ -7,34 +7,31 @@ import '../board.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-enum HomeTab { activity, chat, groups, you }
+enum HomeTab { activity, chat, groups }
 
 extension HomeTabLook on HomeTab {
   String get label => switch (this) {
         HomeTab.activity => 'Activity',
         HomeTab.chat => 'Chat',
         HomeTab.groups => 'Groups',
-        HomeTab.you => 'You',
       };
 
   IconData get icon => switch (this) {
         HomeTab.activity => Icons.notifications_none,
         HomeTab.chat => Icons.chat_bubble_outline,
         HomeTab.groups => Icons.groups_outlined,
-        HomeTab.you => Icons.person_outline,
       };
 
   IconData get activeIcon => switch (this) {
         HomeTab.activity => Icons.notifications,
         HomeTab.chat => Icons.chat_bubble,
         HomeTab.groups => Icons.groups,
-        HomeTab.you => Icons.person,
       };
 }
 
 /// The rail on wide screens, on the dark shell ground.
 class NavRail extends StatelessWidget {
-  const NavRail({super.key, required this.tab, required this.onTab, required this.badges, required this.live});
+  const NavRail({super.key, required this.tab, required this.onTab, required this.badges, required this.live, this.account});
 
   final HomeTab tab;
   final ValueChanged<HomeTab> onTab;
@@ -42,6 +39,9 @@ class NavRail extends StatelessWidget {
   /// The count to show on each tab (absent or 0: none).
   final Map<HomeTab, int> badges;
   final LiveState live;
+
+  /// The account button, at the bottom left as in GrowApps.
+  final Widget? account;
 
   @override
   Widget build(BuildContext context) {
@@ -63,9 +63,10 @@ class NavRail extends StatelessWidget {
               ),
             const Expanded(child: SizedBox.shrink()),
             Padding(
-              padding: const EdgeInsets.only(bottom: 18),
+              padding: const EdgeInsets.only(bottom: 10),
               child: LiveIndicator(live, compact: true),
             ),
+            if (account != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: account),
           ],
         ),
       ),
@@ -75,11 +76,14 @@ class NavRail extends StatelessWidget {
 
 /// The tab bar on phones.
 class NavBar extends StatelessWidget {
-  const NavBar({super.key, required this.tab, required this.onTab, required this.badges});
+  const NavBar({super.key, required this.tab, required this.onTab, required this.badges, this.account});
 
   final HomeTab tab;
   final ValueChanged<HomeTab> onTab;
   final Map<HomeTab, int> badges;
+
+  /// The account button, after the tabs.
+  final Widget? account;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +100,7 @@ class NavBar extends StatelessWidget {
                 Expanded(
                   child: _NavItem(tab: t, selected: t == tab, badge: badges[t] ?? 0, onTap: () => onTab(t), rail: false),
                 ),
+              if (account != null) Expanded(child: Center(heightFactor: 1, child: account)),
             ],
           ),
         ),

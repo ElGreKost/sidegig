@@ -443,7 +443,7 @@ sidegig serve --state ./state --people people.json --web app/build/web \
   read). Keep it: with a new key every device has to turn notifications on again. The value after
   `--push` is the contact the push services may use if your server misbehaves: `mailto:<address>`
   or an `https://` address.
-- **Who subscribes.** A signed-in person, from the You tab ("Turn on notifications") or the
+- **Who subscribes.** A signed-in person, from the account menu ("Turn on notifications") or the
   question the app asks once after sign-in. Each browser or phone is one device; a person may have
   10. Browsers offer push only on https (and localhost), so not on a plain http mesh address.
   On iPhone and iPad it works only after Share, Add to Home Screen, from the app opened there
@@ -453,8 +453,8 @@ sidegig serve --state ./state --people people.json --web app/build/web \
   `posted`, `followup` or `answered`, and the server writes the words. The reply is the real result:
   `{"devices": 2, "sent": 1, "gone": 1, "failed": 0, "statuses": [201, 410]}`. A device its push
   service reports as gone (404 or 410) is forgotten. `devices: 0` means the person has not turned
-  notifications on, so the caller can use another channel. A person can send a test to their own
-  devices from the You tab (`POST /v1/push/test`).
+  notifications on, so the caller can use another channel. `POST /v1/push/test` sends one
+  notification to the caller's own devices; the app no longer offers it.
 - **Behind a proxy.** Route `/v1/push/key`, `/v1/push/subscribe`, `/v1/push/unsubscribe` and
   `/v1/push/test` on the public name with the other paths people use. Keep `/v1/push/send` off it:
   only agents call it. The server calls out to the push services on port 443 and to nothing else:

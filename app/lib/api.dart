@@ -123,7 +123,6 @@ class ApiClient {
   Future<void> pushUnsubscribe(String endpoint) => _post('/v1/push/unsubscribe', {'endpoint': endpoint});
 
   /// Sends one notification to this person's own devices. Gives how many took it.
-  Future<int> pushTest() async => (await _post('/v1/push/test', const {}))['sent'] as int? ?? 0;
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
     final headers = await _headers();

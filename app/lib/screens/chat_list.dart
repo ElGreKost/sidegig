@@ -56,7 +56,7 @@ class ChatListPane extends StatefulWidget {
 
 class _ChatListPaneState extends State<ChatListPane> {
   ChatFilter? _filter;
-  final _collapsed = <String>{};
+  final _collapsed = <String>{'older'}; // Older starts folded
 
   Board get board => widget.board;
 
@@ -264,6 +264,7 @@ class _ChatListPaneState extends State<ChatListPane> {
     section('favorites', 'Favorites', s.favorites);
     section('chats', 'Chats', s.chats);
     section('groups', 'Groups', s.groups);
+    section('older', 'Older', s.older);
 
     return RefreshIndicator(
       onRefresh: board.refreshLists,

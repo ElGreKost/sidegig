@@ -189,11 +189,6 @@ class PushController extends ChangeNotifier {
         if (endpoint.isNotEmpty) await api.pushUnsubscribe(endpoint);
       });
 
-  Future<void> test() => _busy(() async {
-        final sent = await api.pushTest();
-        note = sent > 0 ? 'Sent. It should show on this device in a moment.' : 'No device took it. Turn notifications off and on again.';
-      });
-
   Future<void> _busy(Future<void> Function() work) async {
     if (busy) return;
     busy = true;

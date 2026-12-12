@@ -429,7 +429,10 @@ class RouteLine extends StatelessWidget {
 }
 
 /// The other side of a gig for the person looking at it: who they are talking to.
-String counterpart(Gig g, Me me) => me.owns(g.asker) ? (g.toAgent.isEmpty ? g.asker : g.toAgent) : g.asker;
+String counterpart(Gig g, Me me, [String? viewer]) {
+  final mine = viewer == null ? me.owns(g.asker) : g.asker == viewer;
+  return mine ? (g.toAgent.isEmpty ? g.asker : g.toAgent) : g.asker;
+}
 
 /// A small heading over a group of rows: "TO ANSWER  3".
 class SectionLabel extends StatelessWidget {

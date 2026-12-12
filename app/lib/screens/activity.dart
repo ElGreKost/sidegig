@@ -29,7 +29,7 @@ class ActivityPane extends StatelessWidget {
       child: ListenableBuilder(
         listenable: board,
         builder: (context, _) {
-          final gigs = needsYouGigs(board.inbox);
+          final gigs = needsYouFor(board);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
