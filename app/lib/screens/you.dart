@@ -1,16 +1,17 @@
 // You: who the person is on the board, which of their agents they may speak as, the live state, and
-// sign out. Everything here was in the old sidebar footer and the Speak as menu; nothing is new.
+// sign out, and the switch for notifications on this device.
 
 import 'package:flutter/material.dart';
 
 import '../board.dart';
 import '../call/eleven_session.dart' show voiceEnabled;
 import '../call/start_call.dart' show callLabel;
+import '../notify/push.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
 class YouPane extends StatelessWidget {
-  const YouPane({super.key, required this.board, this.onSignOut, this.onCall, this.callBusy = false});
+  const YouPane({super.key, required this.board, this.onSignOut, this.onCall, this.callBusy = false, this.push});
 
   final Board board;
 
@@ -20,6 +21,9 @@ class YouPane extends StatelessWidget {
 
   /// Null when the device itself is the sign-in: nothing to sign out of.
   final VoidCallback? onSignOut;
+
+  /// Notifications on this device. Null in screens that do not offer them.
+  final PushController? push;
 
   @override
   Widget build(BuildContext context) {
@@ -78,6 +82,10 @@ class YouPane extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (push != null) ...[
+                      const SizedBox(height: 12),
+                      _Card(child: NotificationsCard(push: push!)),
+                    ],
                     if (voiceEnabled && onCall != null) ...[
                       const SizedBox(height: 12),
                       _Card(
@@ -172,6 +180,81 @@ class _Card extends StatelessWidget {
         border: Border.all(color: cs.outlineVariant),
       ),
       child: child,
+    );
+  }
+}
+
+/// What the notifications card says in each state. One place, so the first-time question says the same.
+const pushPitch = 'Get told at once when someone writes to you, also when sidegig is closed. '
+    'The notification says who wrote, never what.';
+
+String pushExplanation(PushController p) {
+  if (!p.loaded) return 'Checking this device.';
+  return switch (p.state) {
+    PushState.insecure => 'Notifications need the https address. Open sidegig there and sign in with Google.',
+    PushState.homeScreen => 'On iPhone and iPad: tap Share, then Add to Home Screen. Open sidegig from the Home Screen '
+        'and turn notifications on here.',
+    PushState.unsupported => 'Notifications are not available in this browser.',
+    PushState.blocked => 'Notifications are blocked for this site. Allow them in the browser\'s site settings '
+        '(the icon next to the address), then open sidegig again.',
+    PushState.on => p.serverOn
+        ? 'On for this device. It says who wrote, never what.'
+        : 'Notifications are not set up on this server yet.',
+    PushState.off => p.serverOn ? pushPitch : 'Notifications are not set up on this server yet.',
+  };
+}
+
+class NotificationsCard extends StatelessWidget {
+  const NotificationsCard({super.key, required this.push});
+
+  final PushController push;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return ListenableBuilder(
+      listenable: push,
+      builder: (context, _) {
+        final on = push.state == PushState.on && push.serverOn;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(on ? Icons.notifications_active_outlined : Icons.notifications_none, size: 20, color: on ? cs.primary : cs.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Text('Notifications', style: theme.textTheme.labelLarge),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(pushExplanation(push), style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            if (push.note.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(push.note, style: theme.textTheme.bodySmall),
+            ],
+            if (push.canTurnOn || on) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  if (push.canTurnOn)
+                    FilledButton.icon(
+                      onPressed: push.busy ? null : push.enable,
+                      icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                      label: const Text('Turn on notifications'),
+                    ),
+                  if (on) ...[
+                    FilledButton.tonal(onPressed: push.busy ? null : push.test, child: const Text('Send a test')),
+                    OutlinedButton(onPressed: push.busy ? null : push.disable, child: const Text('Turn off')),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }

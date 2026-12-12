@@ -14,6 +14,7 @@ import '../call/voice_call.dart' show VoiceSessionFactory;
 import '../chats.dart';
 import '../deep_link.dart';
 import '../models.dart';
+import '../notify/push.dart';
 import '../pins.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -33,6 +34,7 @@ class HomeShell extends StatefulWidget {
     this.onSignOut,
     this.sessionFactory = elevenSession,
     this.callAudio,
+    this.pushBrowser,
   });
 
   final Board board;
@@ -40,6 +42,9 @@ class HomeShell extends StatefulWidget {
   /// The sound layer of the calls this shell starts. Tests pass fakes.
   final VoiceSessionFactory sessionFactory;
   final CallAudio? callAudio;
+
+  /// The browser's notifications. Tests pass a fake; null means this platform's own.
+  final PushBrowser? pushBrowser;
 
   /// Null when the device itself is the sign-in (a trusted private network): nothing to sign out of.
   final VoidCallback? onSignOut;
@@ -50,6 +55,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   final _pins = PinStore();
+  late final PushController _push;
   HomeTab _tab = HomeTab.chat;
   String? _selectedGigId;
   bool _wide = false;
@@ -61,6 +67,12 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _pins.load();
+    _push = PushController(api: board.api, browser: widget.pushBrowser ?? createPushBrowser());
+    // A tap on a notification while the app is open lands here; with the app closed it is a launch link.
+    _push.browser.listen((gigId) {
+      if (mounted) _open(gigId, toChat: true);
+    });
+    _push.load().then((_) => _askAboutNotifications());
     // A link to a gig (`#/gig/<id>`, `#/gig/<id>/call`) opens it once the first frame is up.
     final link = takeLaunchLink();
     if (link != null) {
@@ -79,7 +91,32 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _pins.dispose();
+    _push.dispose();
     super.dispose();
+  }
+
+  /// Once per browser, after sign-in: offers notifications. The You tab keeps the switch for later.
+  Future<void> _askAboutNotifications() async {
+    if (!mounted || !await _push.shouldAsk() || !mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Turn on notifications?'),
+        content: const Text('$pushPitch You can change this in the You tab.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Not now')),
+          // The browser asks its own question only from a tap, so the tap itself starts it.
+          FilledButton(
+            onPressed: () {
+              _push.enable();
+              Navigator.of(context).pop(true);
+            },
+            child: const Text('Turn on'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted) setState(() => _tab = HomeTab.you);
   }
 
   /// Opens a gig's chat: beside the list on wide screens, as a page on phones. [toChat] also moves a
@@ -161,7 +198,13 @@ class _HomeShellState extends State<HomeShell> {
             onCall: _callClaude,
             callBusy: _callStarting,
           ),
-        HomeTab.you => YouPane(board: board, onSignOut: widget.onSignOut, onCall: _callClaude, callBusy: _callStarting),
+        HomeTab.you => YouPane(
+            board: board,
+            onSignOut: widget.onSignOut,
+            onCall: _callClaude,
+            callBusy: _callStarting,
+            push: _push,
+          ),
       };
 
   @override

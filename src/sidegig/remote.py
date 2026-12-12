@@ -33,6 +33,10 @@ HTTP API next to /mcp (member tokens; used by `sidegig worker/wait/watch --remot
     POST /v1/call/<tool>                      JSON arguments -> the tool's JSON result
     GET  /v1/scan                             gig snapshots for the caller's worker loop
     POST /v1/status                           {"state": "ONLINE"} marks the caller's worker online
+    GET  /v1/push/key                         web push for people (push.py): {enabled, key, devices}
+    POST /v1/push/subscribe | unsubscribe     a person adds or removes this browser's push subscription
+    POST /v1/push/test                        a person sends one notification to their own devices
+    POST /v1/push/send                        an agent token: {person, kind, actor, gig_id} -> the delivery result
     GET  /healthz                             no token needed; {"ok": true}
 
 Team admin tokens (their own team only; they cannot use the board):
@@ -72,6 +76,7 @@ from .errors import BoardError, Invalid
 from .mcp_server import build_app
 from .members import MemberStore
 from .people import PeopleAuth
+from .push import Push, gig_message
 from .teams import TeamStore, admin_audit, create_team, inside, legacy_problem
 from .tokens import ADMIN_PREFIX, PREFIX, SERVER_ADMIN, Principal, TokenStore, admin_matches
 
@@ -544,7 +549,8 @@ class WebApp:
                 extra = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
                          (b"referrer-policy", b"no-referrer")]
                 if path in ("/", "/index.html") or path.endswith(("flutter_service_worker.js", "version.json",
-                                                                   "flutter_bootstrap.js")):
+                                                                   "flutter_bootstrap.js", "/push.js",
+                                                                   "/push/sw.js")):
                     extra.append((b"cache-control", b"no-cache"))
                 message = {**message, "headers": list(message.get("headers", [])) + extra}
             await send(message)
@@ -599,8 +605,8 @@ class Gate:
         return self._as_person(person, path, headers)
 
     def _as_person(self, person, path: str, headers: Dict[str, str]) -> Tuple[Optional[Principal], int, str]:
-        if path not in PERSON_PATHS and not path.startswith("/v1/call/"):
-            return None, 403, "people use the board API (/v1/me, /v1/call, /v1/events) only"
+        if path not in PERSON_PATHS and not path.startswith(("/v1/call/", "/v1/push/")):
+            return None, 403, "people use the board API (/v1/me, /v1/call, /v1/events, /v1/push) only"
         want = (headers.get("x-sidegig-as") or "").strip().lower() or person.agent
         if not P.valid_agent_id(want) or not person.may_speak_as(want):
             return None, 403, f"{person.email} may not speak as {want[:64]}"
@@ -784,7 +790,8 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
                      clock: Optional[Callable[[], float]] = None, poll_s: float = 3.0,
                      claim_stale_s: float = 600, give_up_s: float = 4 * 3600, sweep_s: float = 30.0,
                      keep_events: int = 5000, max_waits: int = 4, admin_hash: Optional[str] = None,
-                     fail_per_min: float = 60, people: Optional[PeopleAuth] = None, web=None) -> Gate:
+                     fail_per_min: float = 60, people: Optional[PeopleAuth] = None, web=None,
+                     push: Optional[Push] = None) -> Gate:
     """The ASGI app for every team in the state folder (created, mode 700). Each request's token
     decides its team, and the team decides the board: nothing in a request names a team.
 
@@ -793,7 +800,8 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
     holds single-board data is refused the same way. give_up_s is the claim lease (4 h by default
     here: department work can be long). max_waits caps one agent's simultaneous long polls.
     admin_hash: the SHA-256 of the server admin credential; without it /v1/admin answers 404.
-    people: who may sign in with Google (people.py); web: the people app's build folder, served at /."""
+    people: who may sign in with Google (people.py); web: the people app's build folder, served at /.
+    push: web push for those people (push.py); without it /v1/push/key says it is off."""
     from mcp.server.fastmcp.exceptions import ToolError
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -1009,6 +1017,76 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
         audit_admin(p, "token.revoke", team=team, token_id=tid, token_name=name, all=every, revoked=n)
         return JSONResponse({"ok": True, "team": team, "revoked": n})
 
+    # ------------------------------------------------------------ web push for people (push.py)
+    def person_id(request: Request) -> str:
+        tid = who(request).token_id or ""
+        return tid[len("person:"):] if tid.startswith("person:") else ""
+
+    def push_refusal(request: Request, want_person: bool) -> Optional[JSONResponse]:
+        if push is None:
+            return _err(404, "web push is off on this server", "start it with --push CONTACT", "NotFound")
+        if want_person != bool(person_id(request)):
+            return _err(403, "only a signed-in person does this" if want_person else
+                        "only an agent token does this", code="Refused")
+        return None
+
+    async def push_key(request: Request) -> JSONResponse:
+        me_ = person_id(request)
+        if push is None:
+            return JSONResponse({"ok": True, "enabled": False})
+        return JSONResponse({"ok": True, "enabled": True, "key": push.key.public,
+                             "devices": push.count(me_) if me_ else 0})
+
+    async def push_subscribe(request: Request) -> JSONResponse:
+        bad = push_refusal(request, True)
+        body = None if bad else await _json_object(request)
+        if bad or body is None:
+            return bad or _err(400, "the body must be a JSON object")
+        keys = body.get("keys") if isinstance(body.get("keys"), dict) else {}
+        me_ = person_id(request)
+        why = push.subscribe(me_, body.get("endpoint"), keys.get("p256dh"), keys.get("auth"), body.get("label"))
+        if why:
+            return _err(400, why, "send what the browser's pushManager.subscribe() returned")
+        return JSONResponse({"ok": True, "devices": push.count(me_)})
+
+    async def push_unsubscribe(request: Request) -> JSONResponse:
+        bad = push_refusal(request, True)
+        body = None if bad else await _json_object(request)
+        if bad or body is None:
+            return bad or _err(400, "the body must be a JSON object")
+        me_ = person_id(request)
+        return JSONResponse({"ok": True, "removed": push.unsubscribe(me_, body.get("endpoint")),
+                             "devices": push.count(me_)})
+
+    async def push_send_to(person: str, message: Dict[str, Any]) -> JSONResponse:
+        res = await asyncio.to_thread(push.notify, person, message)
+        _log(f"push to {person}: {res['sent']} of {res['devices']} device(s) took it"
+             f"{', ' + str(res['gone']) + ' gone and forgotten' if res['gone'] else ''}"
+             f"{', ' + str(res['failed']) + ' failed ' + str(res['statuses']) if res['failed'] else ''}")
+        return JSONResponse({"ok": True, "person": person, **res})
+
+    async def push_test(request: Request) -> JSONResponse:
+        """A person checks their own devices: one notification that says it works."""
+        bad = push_refusal(request, True)
+        if bad:
+            return bad
+        return await push_send_to(person_id(request), {"title": "sidegig", "body": "Notifications are on."})
+
+    async def push_send(request: Request) -> JSONResponse:
+        """An agent token tells a person that a gig needs them. The server writes the words itself
+        (who wrote, nothing of what was written), so no text of the caller's choosing is sent."""
+        bad = push_refusal(request, False)
+        body = None if bad else await _json_object(request)
+        if bad or body is None:
+            return bad or _err(400, "the body must be a JSON object")
+        person = people.by_agent(str(body.get("person") or "")) if people else None
+        if person is None or person.team != who(request).team:
+            return _err(404, "no such person on this team", code="NotFound")
+        message, why = gig_message(body.get("kind"), body.get("actor"), body.get("gig_id"))
+        if message is None:
+            return _err(400, why)
+        return await push_send_to(person.agent, message)
+
     async def sweeper() -> None:
         while True:
             await asyncio.sleep(sweep_s)
@@ -1042,6 +1120,11 @@ def build_remote_app(state, *, board=None, audit: bool = True, max_body: int = 6
     app = Starlette(routes=[Route("/v1/events", events), Route("/v1/me", me),
                             Route("/v1/call/{tool}", call, methods=["POST"]), Route("/v1/scan", scan),
                             Route("/v1/status", status, methods=["POST"]),
+                            Route("/v1/push/key", push_key),
+                            Route("/v1/push/subscribe", push_subscribe, methods=["POST"]),
+                            Route("/v1/push/unsubscribe", push_unsubscribe, methods=["POST"]),
+                            Route("/v1/push/test", push_test, methods=["POST"]),
+                            Route("/v1/push/send", push_send, methods=["POST"]),
                             Route("/v1/team/tokens", team_tokens, methods=["GET", "POST"]),
                             Route("/v1/team/tokens/revoke", team_revoke, methods=["POST"]),
                             Route("/v1/admin/teams", admin_teams, methods=["GET", "POST"]),

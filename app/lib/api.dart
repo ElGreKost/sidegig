@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import 'config.dart';
 import 'models.dart';
+import 'notify/push.dart' show PushInfo, PushSubscription;
 
 class ApiException implements Exception {
   ApiException(this.error, {this.hint, this.code, this.status});
@@ -108,6 +109,25 @@ class ApiClient {
     headers['Content-Type'] = 'application/json';
     if (actAs != null && actAs.isNotEmpty) headers['X-Sidegig-As'] = actAs;
     return _send(() => _http.post(_uri('/v1/call/$tool'), headers: headers, body: jsonEncode(args)), _timeout);
+  }
+
+  // ---------------------------------------------------------------- notifications (web push)
+
+  /// Whether the server sends notifications, its public key, and how many devices this person has on.
+  Future<PushInfo> pushInfo() async => PushInfo.fromJson(await _get('/v1/push/key'));
+
+  /// Hands the server this browser's push subscription. Gives the person's device count.
+  Future<int> pushSubscribe(PushSubscription sub) async =>
+      (await _post('/v1/push/subscribe', sub.toJson()))['devices'] as int? ?? 0;
+
+  Future<void> pushUnsubscribe(String endpoint) => _post('/v1/push/unsubscribe', {'endpoint': endpoint});
+
+  /// Sends one notification to this person's own devices. Gives how many took it.
+  Future<int> pushTest() async => (await _post('/v1/push/test', const {}))['sent'] as int? ?? 0;
+
+  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
+    final headers = await _headers();
+    return _send(() => _http.post(_uri(path), headers: headers, body: jsonEncode(body)), _timeout);
   }
 
   Future<Map<String, dynamic>> _get(String path, {Map<String, String>? query, Duration timeout = _timeout}) async {
