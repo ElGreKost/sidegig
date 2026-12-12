@@ -5,6 +5,7 @@
 // [revisionOf] to know when an open thread should reload.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -52,12 +53,50 @@ class Board extends ChangeNotifier {
 
   bool isUnread(String gigId) => (_revisions[gigId] ?? 0) > (_seen[gigId] ?? 0);
 
-  /// Called while a thread is on screen. Notifies only when the gig was unread.
+  /// Each gig's `updated` when the person last had it open, kept in this browser so a reload
+  /// remembers it. A conversation that needs the person carries its count only while it has something
+  /// they have not opened (Kostis, 12 Dec 2026: "opening a chat should mark it read").
+  static const _readKey = 'sidegig.read';
+  static const _readMax = 500;
+  final Map<String, String> _read = {};
+
+  /// Whether the person opened [g] since it last changed.
+  bool openedSinceChange(Gig g) => g.updated.isNotEmpty && _read[g.id] == g.updated;
+
+  Gig? _gigById(String id) {
+    for (final list in [gigs, inbox.toAnswer, inbox.answered]) {
+      for (final g in list) {
+        if (g.id == id) return g;
+      }
+    }
+    return null;
+  }
+
+  /// Called while a thread is on screen. Notifies only when the gig was unread or not opened yet.
   void markSeen(String gigId) {
     final rev = _revisions[gigId] ?? 0;
-    if ((_seen[gigId] ?? 0) == rev) return;
+    final g = _gigById(gigId);
+    final opened = g != null && g.updated.isNotEmpty && _read[gigId] != g.updated;
+    if ((_seen[gigId] ?? 0) == rev && !opened) return;
     _seen[gigId] = rev;
+    if (opened) {
+      _read.remove(gigId); // re-added last, so the oldest go first when the map is full
+      _read[gigId] = g.updated;
+      while (_read.length > _readMax) {
+        _read.remove(_read.keys.first);
+      }
+      _saveRead();
+    }
     _notify();
+  }
+
+  Future<void> _saveRead() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_readKey, jsonEncode(_read));
+    } catch (_) {
+      // Kept for this run only.
+    }
   }
 
   // ------------------------------------------------------------- account in use
@@ -73,13 +112,25 @@ class Board extends ChangeNotifier {
     return v != null && me.canActAs.contains(v) ? v : me.agent;
   }
 
-  /// Reads the account saved in this browser. Without storage the app stays on the person.
+  /// Reads the account and what was opened, saved in this browser. Without storage the app stays
+  /// on the person and nothing counts as opened.
   Future<void> loadViewAs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final read = prefs.getString(_readKey);
+      if (read != null) {
+        final m = jsonDecode(read);
+        if (m is Map) {
+          for (final e in m.entries) {
+            if (e.value is String) _read[e.key.toString()] = e.value as String;
+          }
+        }
+      }
       final saved = prefs.getString(_viewAsKey);
       if (saved != null && saved != _viewAs) {
         _viewAs = saved;
+        _notify();
+      } else if (read != null) {
         _notify();
       }
     } catch (_) {
