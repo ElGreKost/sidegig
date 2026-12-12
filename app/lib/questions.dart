@@ -260,22 +260,64 @@ Map<String, String> agendaVariables(QuestionSet set) {
 
 /// What the agent says first, with this gig's title. Braces would read as a dynamic variable to the
 /// platform (and fail the call), so they never get in.
-String greeting(String title) {
-  final t = cleanAnswer(title).replaceAll('{', '(').replaceAll('}', ')');
+String greeting(String title, {String caller = '', bool open = false}) {
+  final t = _noBraces(cleanAnswer(title));
   final short = t.length > 120 ? '${t.substring(0, 120).trim()}...' : t;
-  return "Hi Kostis, it's your Claude session. "
+  final first = _noBraces(cleanAnswer(caller)).split(' ').first;
+  final name = first.length > 40 ? first.substring(0, 40) : first;
+  final hi = name.isEmpty ? 'Hi' : 'Hi $name';
+  // The person started this call with the Call button: no agenda to announce, no "is now a good time".
+  if (open) return "$hi, it's Claude. What would you like to talk about?";
+  return "$hi, it's your Claude session. "
       "${short.isEmpty ? 'I have a few questions.' : 'I\'m calling about: $short.'} Is now a good time?";
 }
 
-/// The note the app sends the agent right after the call connects, so it knows the items. (The agent's
-/// prompt cannot read dynamic variables: the platform fails a call that names one it was not given.)
+/// The note the app sends the agent right after the call connects, so it knows who is calling, their
+/// clock and the items. (The agent's prompt cannot read dynamic variables: the platform fails a call
+/// that names one it was not given, and the talk page link gives none.)
 String agendaNote(Map<String, String> variables) {
   final title = variables['agenda_title'] ?? '';
   final items = (variables['agenda'] ?? '').trim();
+  final who = callerNote(variables);
   // No items: an open conversation that the person started with the Call Claude button.
   if (items.isEmpty) {
-    return 'Open conversation from the SideGig app, started by the person with the Call button. Title: $title.\n'
+    return '${who}Open conversation from the SideGig app, started by the person with the Call button. Title: $title.\n'
         'There are no questions: listen to what they want to talk about.';
   }
-  return 'Agenda from the SideGig app. Title: $title.\nItems:\n$items';
+  return '${who}Agenda from the SideGig app. Title: $title.\nItems:\n$items';
 }
+
+/// Who is on the line and their clock when the call starts, for [agendaNote].
+Map<String, String> callerVariables(String name, String id, DateTime local) => {
+      'caller_name': _noBraces(cleanAnswer(name)),
+      'caller_id': _noBraces(cleanAnswer(id)),
+      'local_time': localTimeText(local),
+    };
+
+/// The caller lines of [agendaNote], or nothing when the app did not say who is calling.
+String callerNote(Map<String, String> v) {
+  final name = (v['caller_name'] ?? '').trim();
+  if (name.isEmpty) return '';
+  final id = (v['caller_id'] ?? '').trim();
+  final time = (v['local_time'] ?? '').trim();
+  return 'Caller: $name${id.isEmpty ? '' : ' (id $id)'}, signed in to the SideGig app.\n'
+      '${time.isEmpty ? '' : 'Their local time when the call started: $time.\n'}';
+}
+
+const _days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const _months = [
+  'January', 'February', 'March', 'April', 'May', 'June', //
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/// "Saturday 12 December 2026, 14:43 (UTC+02:00)": the device's own clock and its offset.
+String localTimeText(DateTime t) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final off = t.timeZoneOffset;
+  final m = off.inMinutes.abs();
+  final sign = off.isNegative ? '-' : '+';
+  return '${_days[t.weekday - 1]} ${t.day} ${_months[t.month - 1]} ${t.year}, ${two(t.hour)}:${two(t.minute)} '
+      '(UTC$sign${two(m ~/ 60)}:${two(m % 60)})';
+}
+
+String _noBraces(String s) => s.replaceAll('{', '(').replaceAll('}', ')');

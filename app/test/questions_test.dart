@@ -182,6 +182,24 @@ void main() {
     expect(note, contains('q3 (confirm)'));
   });
 
+  test('a call the person started greets them and asks what they want, with no agenda', () {
+    expect(greeting('Call with Claude, 14:43', caller: 'Giannis', open: true),
+        "Hi Giannis, it's Claude. What would you like to talk about?");
+  });
+
+  test('agendaNote starts with who is calling and their local time', () {
+    final set = parseQuestionsJson(jsonEncode(sample()))!;
+    final when = DateTime(2026, 12, 12, 14, 43);
+    final note = agendaNote({...agendaVariables(set), ...callerVariables('Giannis', 'giannis', when)});
+    final off = when.timeZoneOffset;
+    final sign = off.isNegative ? '-' : '+';
+    final hh = (off.inMinutes.abs() ~/ 60).toString().padLeft(2, '0');
+    final mm = (off.inMinutes.abs() % 60).toString().padLeft(2, '0');
+    expect(note, startsWith('Caller: Giannis (id giannis), signed in to the SideGig app.\n'
+        'Their local time when the call started: Saturday 12 December 2026, 14:43 (UTC$sign$hh:$mm).\n'
+        'Agenda from the SideGig app. Title: Launch details.'));
+  });
+
   test('agendaNote for a call with no items says it is an open conversation', () {
     final note = agendaNote({'agenda_title': 'Call with Claude, 18:54', 'agenda': ''});
     expect(note, contains('Open conversation'));
@@ -190,9 +208,12 @@ void main() {
     expect(note, isNot(contains('Items:')));
   });
 
-  test('greeting names the gig title and never lets a brace through', () {
-    expect(greeting('Launch details'),
+  test('greeting names the caller and the gig title and never lets a brace through', () {
+    expect(greeting('Launch details', caller: 'Kostis'),
         "Hi Kostis, it's your Claude session. I'm calling about: Launch details. Is now a good time?");
+    expect(greeting('Launch details', caller: 'Giannis Papadopoulos'), startsWith("Hi Giannis, it's your Claude session."));
+    expect(greeting('Launch details'), startsWith("Hi, it's your Claude session."));
+    expect(greeting('x', caller: '{{system__x}}'), isNot(contains('{')));
     expect(greeting(''), contains('I have a few questions.'));
     expect(greeting('Use {{name}} now'), isNot(contains('{')));
     expect(greeting('x' * 300).length, lessThan(260));

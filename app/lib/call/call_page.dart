@@ -1,8 +1,10 @@
 // The call screen, in the manner of a live voice assistant: black, almost no chrome.
 //
 //   top      back on the left; on the right the sound output and a menu
-//   middle   live captions: Claude's words as large white text, what you said as a rounded grey
-//            bubble on the right; older lines fade as they move up
+//   middle   live captions: Claude's words as large white text, fading in as the voice says them;
+//            what you said as a rounded grey bubble on the right, word by word once each word
+//            settles; tables Claude shows as cards; the view follows the words as they come and
+//            stops following while you scroll back (Follow the words brings it back)
 //   sheet    the question the call is on, one step, compact, above the glow
 //   bottom   a soft glow that is the voice (breathes when idle, swells with Claude, turns blue and
 //            tall when you speak), with mute on one side and hang up on the other
@@ -12,8 +14,10 @@
 // microphone and plays sound).
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../board.dart';
@@ -26,13 +30,22 @@ import '../thread_questions.dart';
 import '../widgets.dart';
 import 'audio_output.dart';
 import 'eleven_session.dart';
+import 'md_table.dart';
 import 'platform.dart';
+import 'quick_ask.dart';
 import 'voice_call.dart';
 import 'voice_glow.dart';
 
 const _grey = Color(0xFF2B2D2E);
 const _sheetGrey = Color(0xFF1A1B1C);
 const _controlsHeight = 104.0;
+const _speedKey = 'sidegig.call.speed';
+
+/// The captions' scroll view, for tests.
+const captionsScrollKey = ValueKey('call-captions-scroll');
+
+/// "1.1x" for a speed.
+String speedLabel(double s) => '${s == s.roundToDouble() ? s.toStringAsFixed(0) : s.toStringAsFixed(1)}x';
 
 class CallPage extends StatefulWidget {
   const CallPage({
@@ -41,10 +54,14 @@ class CallPage extends StatefulWidget {
     required this.gigId,
     this.sessionFactory = elevenSession,
     this.audio,
+    this.ask,
   });
 
   final Board board;
   final String gigId;
+
+  /// Quick questions from the call (ask_claude). Null: posted on the board to [askTarget].
+  final AskClaude? ask;
 
   /// The sound layer. Tests pass a fake.
   final VoiceSessionFactory sessionFactory;
@@ -69,12 +86,34 @@ class _CallPageState extends State<CallPage> {
 
   Board get board => widget.board;
 
+  double? _savedSpeed;
+
   @override
   void initState() {
     super.initState();
     _seenRevision = board.revisionOf(widget.gigId);
     board.addListener(_onBoardChanged);
     _load();
+    if (voiceSpeedEnabled) unawaited(_loadSpeed());
+  }
+
+  Future<void> _loadSpeed() async {
+    try {
+      final v = (await SharedPreferences.getInstance()).getDouble(_speedKey);
+      if (v == null || !mounted) return;
+      _savedSpeed = v;
+      _call?.setSpeed(v);
+    } catch (_) {
+      // Normal speed then.
+    }
+  }
+
+  Future<void> _setSpeed(double v) async {
+    _call?.setSpeed(v);
+    _savedSpeed = v;
+    try {
+      await (await SharedPreferences.getInstance()).setDouble(_speedKey, v);
+    } catch (_) {}
   }
 
   @override
@@ -118,7 +157,11 @@ class _CallPageState extends State<CallPage> {
           writeAnswers: _writeSpoken,
           audio: widget.audio,
           callerName: board.me.name.isNotEmpty ? board.me.name : 'Caller',
+          callerId: board.me.agent,
+          askClaude: widget.ask ?? (q) => askOnBoard(board, q),
         )..addListener(_onCall);
+        final saved = _savedSpeed;
+        if (saved != null && _call!.phase == CallPhase.ready) _call!.setSpeed(saved);
         // What the server shows now covers what was only pending.
         _pending.removeWhere((id, a) => q?.answers[id] == a);
       });
@@ -231,6 +274,7 @@ class _CallPageState extends State<CallPage> {
                           _TopBar(
                             onBack: () => Navigator.of(context).maybePop(),
                             onOutput: call.busy ? () => _openOutput(call) : null,
+                            speed: voiceSpeedEnabled ? _SpeedButton(speed: call.speed, onPick: _setSpeed) : null,
                             menu: _Menu(
                               call: call,
                               sheetOpen: _sheetOpen,
@@ -244,18 +288,25 @@ class _CallPageState extends State<CallPage> {
                                 ? Stack(
                                     children: [
                                       Positioned.fill(child: _Captions(controller: call)),
-                                      if (call.audioBlocked)
-                                        Positioned(
-                                          left: 20,
-                                          right: 20,
-                                          bottom: 8,
-                                          child: FilledButton.icon(
-                                            onPressed: call.hearClaude,
-                                            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-                                            icon: const Icon(Icons.volume_up, size: 26),
-                                            label: const Text('Tap to hear Claude', style: TextStyle(fontSize: 17)),
-                                          ),
+                                      Positioned(
+                                        left: 20,
+                                        right: 20,
+                                        bottom: 8,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (call.working != null && call.busy) _WorkingPill(controller: call),
+                                            if (call.audioBlocked)
+                                              FilledButton.icon(
+                                                onPressed: call.hearClaude,
+                                                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                                                icon: const Icon(Icons.volume_up, size: 26),
+                                                label: const Text('Tap to hear Claude', style: TextStyle(fontSize: 17)),
+                                              ),
+                                          ],
                                         ),
+                                      ),
                                     ],
                                   )
                                 : open
@@ -346,11 +397,12 @@ class _OpenReady extends StatelessWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.onBack, this.onOutput, this.menu});
+  const _TopBar({required this.onBack, this.onOutput, this.menu, this.speed});
 
   final VoidCallback onBack;
   final VoidCallback? onOutput;
   final Widget? menu;
+  final Widget? speed;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -359,6 +411,7 @@ class _TopBar extends StatelessWidget {
           children: [
             IconButton(tooltip: 'Back', onPressed: onBack, icon: const Icon(Icons.arrow_back)),
             const Spacer(),
+            ?speed,
             if (onOutput != null) IconButton(tooltip: 'Sound output', onPressed: onOutput, icon: const Icon(Icons.volume_up_outlined)),
             ?menu,
           ],
@@ -418,6 +471,9 @@ class _StatusLines extends StatelessWidget {
     final lines = <Widget>[
       Text(_status, style: muted, textAlign: TextAlign.center),
       if (c.live && c.agentAudio == AgentAudio.none) Text("Waiting for Claude's voice.", style: muted, textAlign: TextAlign.center),
+      if (c.busy && c.speedOfCall != null && (c.speedOfCall! - c.speed).abs() > 0.01)
+        Text('Voice speed ${speedLabel(c.speed)} from the next call. A call keeps the speed it started with.',
+            style: muted, textAlign: TextAlign.center),
       if (c.live && c.agentAudio == AgentAudio.blocked)
         Text("Your browser is holding Claude's voice back.", style: muted, textAlign: TextAlign.center),
       if (c.error != null)
@@ -536,7 +592,78 @@ class _Controls extends StatelessWidget {
   }
 }
 
-/// The live captions. Claude's last line streams in at speaking pace when it arrives whole.
+/// How fast Claude talks: 1x, 1.1x, 1.2x. The choice is kept on this device; a call uses the speed it
+/// started with.
+class _SpeedButton extends StatelessWidget {
+  const _SpeedButton({required this.speed, required this.onPick});
+
+  final double speed;
+  final ValueChanged<double> onPick;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<double>(
+        tooltip: 'Voice speed',
+        initialValue: speed,
+        onSelected: onPick,
+        itemBuilder: (_) => [
+          for (final v in voiceSpeeds) PopupMenuItem(value: v, child: Text(v == 1.0 ? 'Normal speed' : '${speedLabel(v)} faster')),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.speed, size: 20, color: Colors.white70),
+              const SizedBox(width: 4),
+              Text(speedLabel(speed), style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      );
+}
+
+/// Claude is checking something and not talking: what it asked, a spinner and the seconds so far.
+class _WorkingPill extends StatelessWidget {
+  const _WorkingPill({required this.controller});
+
+  final VoiceCallController controller;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: controller.textClock,
+        builder: (context, now, _) {
+          final q = controller.working ?? '';
+          final secs = ((now - controller.workingSinceMs) / 1000).floor();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(color: _sheetGrey, borderRadius: BorderRadius.circular(22)),
+              child: Row(
+                children: [
+                  const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Garden.mint400)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Checking: $q',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${secs < 0 ? 0 : secs} s', style: const TextStyle(color: Colors.white54, fontSize: 13)),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+}
+
+/// The live captions. Only words already said are laid out, so the view never runs ahead of the
+/// voice: while you are at the end it glides down with each new line, and while you scroll back it
+/// stays where you are.
 class _Captions extends StatefulWidget {
   const _Captions({required this.controller});
 
@@ -547,104 +674,222 @@ class _Captions extends StatefulWidget {
 }
 
 class _CaptionsState extends State<_Captions> {
-  Timer? _tick;
+  final _scroll = ScrollController();
+  bool _follow = true;
+  bool _touched = false;
+  double? _gliding; // where the running glide goes; a rebuild on the way does not restart it
 
-  static const _tickMs = 150;
-  static const _msPerWord = 330; // about 180 words a minute, a natural speaking pace
-
-  // The reveal is paced by this timer's own ticks (not the wall clock), so it behaves the same under
-  // test time. [_following] is the line being revealed; [_ticks] counts ticks since it appeared.
-  Caption? _following;
-  int _ticks = 0;
-  int _builtVisible = -1;
-
-  @override
-  void initState() {
-    super.initState();
-    _tick = Timer.periodic(const Duration(milliseconds: _tickMs), (_) {
-      // Rebuild whenever the number of words to show has changed since the last build (including the
-      // step that shows the rest at once when Claude stops talking).
-      final cs = widget.controller.captions;
-      if (!mounted || cs.isEmpty || !cs.last.fromClaude || cs.last.live) return;
-      if (identical(cs.last, _following)) _ticks++;
-      if (_visibleWords(cs.last) != _builtVisible) setState(() {});
-    });
-  }
+  static const _claudeStyle = TextStyle(color: Colors.white, fontSize: 27, height: 1.3, fontWeight: FontWeight.w500);
+  static const _youStyle = TextStyle(color: Colors.white, fontSize: 18, height: 1.3);
 
   @override
   void dispose() {
-    _tick?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
-  int _visibleWords(Caption c) {
-    if (!identical(c, _following)) {
-      _following = c;
-      _ticks = 0;
+  bool _atEnd(ScrollMetrics m) => m.maxScrollExtent - m.pixels < 24;
+
+  void _glide() {
+    if (!mounted || !_follow || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final end = pos.maxScrollExtent;
+    if (end - pos.pixels <= 0.5) return;
+    final going = _gliding;
+    if (going != null && (going - end).abs() < 1) return;
+    _gliding = end;
+    _scroll.animateTo(end, duration: const Duration(milliseconds: 260), curve: Curves.easeOut).whenComplete(() {
+      if (_gliding == end) _gliding = null;
+    });
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    // Only the person's own scrolling changes whether the view follows the words.
+    if (n is ScrollUpdateNotification && (n.dragDetails != null || _touched)) {
+      final atEnd = _atEnd(n.metrics);
+      if (atEnd != _follow) setState(() => _follow = atEnd);
+    } else if (n is ScrollEndNotification && _touched) {
+      _touched = false;
+      if (_atEnd(n.metrics) && !_follow) setState(() => _follow = true);
     }
-    final words = c.text.split(' ').length;
-    final ms = _ticks * _tickMs;
-    // The call is over, or Claude has stopped talking: the rest is already said.
-    if (!widget.controller.busy || (!widget.controller.agentSpeaking && ms > 1500)) return words;
-    return (ms / _msPerWord).floor() + 1;
+    return false;
+  }
+
+  void _followAgain() {
+    setState(() => _follow = true);
+    _gliding = null;
+    _glide();
+  }
+
+  /// The words of [c] that are on screen, each faded in from when it appeared.
+  TextSpan _words(Caption c, TextStyle style) {
+    final words = c.words;
+    final n = math.min(c.shown, words.length);
+    final call = widget.controller;
+    final spans = <TextSpan>[];
+    final solid = StringBuffer();
+    for (var i = 0; i < n; i++) {
+      final text = i == 0 ? words[i] : ' ${words[i]}';
+      final o = call.opacityOf(c, i);
+      if (o >= 1) {
+        solid.write(text);
+        continue;
+      }
+      if (solid.isNotEmpty) {
+        spans.add(TextSpan(text: solid.toString()));
+        solid.clear();
+      }
+      spans.add(TextSpan(text: text, style: TextStyle(color: style.color!.withValues(alpha: o))));
+    }
+    if (solid.isNotEmpty) spans.add(TextSpan(text: solid.toString()));
+    return TextSpan(children: spans, style: style);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = widget.controller;
-    final caps = c.captions;
-    if (caps.isEmpty) {
-      return Center(child: Text(c.live ? 'Claude is joining.' : '', style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white54)));
-    }
-    final items = <Widget>[];
-    for (var i = caps.length - 1, age = 0; i >= 0; i--, age++) {
-      final cap = caps[i];
-      final opacity = age == 0 ? 1.0 : (age == 1 ? 0.62 : (age == 2 ? 0.4 : 0.24));
-      Widget line;
-      if (cap.fromClaude) {
-        final isLast = i == caps.length - 1;
-        final words = cap.text.split(' ');
-        final n = (isLast && !cap.live) ? _visibleWords(cap) : words.length;
-        if (isLast && !cap.live) _builtVisible = n;
-        final shown = words.take(n).join(' ');
-        final rest = n >= words.length ? '' : ' ${words.skip(n).join(' ')}';
-        const style = TextStyle(color: Colors.white, fontSize: 27, height: 1.3, fontWeight: FontWeight.w500);
-        line = Padding(
-          padding: const EdgeInsets.fromLTRB(24, 10, 24, 10),
-          child: Text.rich(
-            TextSpan(children: [
-              TextSpan(text: shown),
-              // The words not yet said take their room already, so the lines do not jump.
-              TextSpan(text: rest, style: const TextStyle(color: Colors.transparent)),
-            ]),
-            style: style,
-          ),
+    return ValueListenableBuilder<int>(
+      valueListenable: c.textClock,
+      builder: (context, _, _) {
+        final caps = c.captions;
+        final shown = [for (final cap in caps) if (cap.table != null || cap.shown > 0) cap];
+        if (shown.isEmpty) {
+          return Center(
+            child: Text(c.live ? (caps.isEmpty ? 'Claude is joining.' : '') : '',
+                style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white54)),
+          );
+        }
+        final items = <Widget>[];
+        for (var i = 0; i < shown.length; i++) {
+          final cap = shown[i];
+          final age = shown.length - 1 - i;
+          final dim = age <= 1 ? 1.0 : (age == 2 ? 0.75 : 0.55);
+          final Widget line;
+          if (cap.table != null) {
+            line = Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _TableCard(title: cap.text, table: cap.table!));
+          } else if (cap.fromClaude) {
+            line = Padding(
+              padding: const EdgeInsets.fromLTRB(24, 10, 24, 10),
+              child: Text.rich(_words(cap, _claudeStyle)),
+            );
+          } else {
+            line = Padding(
+              padding: const EdgeInsets.fromLTRB(64, 10, 20, 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  decoration: BoxDecoration(color: _grey, borderRadius: BorderRadius.circular(24)),
+                  child: Text.rich(_words(cap, _youStyle)),
+                ),
+              ),
+            );
+          }
+          items.add(AnimatedOpacity(duration: const Duration(milliseconds: 400), opacity: _follow ? dim : 1.0, child: line));
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) => _glide());
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.white],
+                  stops: [0, 0.16],
+                ).createShader(r),
+                child: Listener(
+                  onPointerDown: (_) => _touched = true,
+                  onPointerSignal: (_) => _touched = true,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    child: LayoutBuilder(
+                      builder: (context, box) => SingleChildScrollView(
+                        key: captionsScrollKey,
+                        controller: _scroll,
+                        padding: const EdgeInsets.only(top: 24, bottom: 72),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: math.max(0, box.maxHeight - 96)),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: items,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (!_follow)
+              Positioned(
+                right: 16,
+                bottom: 80,
+                child: ActionChip(
+                  avatar: const Icon(Icons.arrow_downward, size: 18),
+                  label: const Text('Follow the words'),
+                  onPressed: _followAgain,
+                ),
+              ),
+          ],
         );
-      } else {
-        line = Padding(
-          padding: const EdgeInsets.fromLTRB(64, 10, 20, 10),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              decoration: BoxDecoration(color: _grey, borderRadius: BorderRadius.circular(24)),
-              child: Text(cap.text, style: const TextStyle(color: Colors.white, fontSize: 18, height: 1.3)),
+      },
+    );
+  }
+}
+
+/// A table Claude put on screen while it speaks it: a header row and the rows, wide tables scroll
+/// sideways.
+class _TableCard extends StatelessWidget {
+  const _TableCard({required this.title, required this.table});
+
+  final String title;
+  final MdTable table;
+
+  @override
+  Widget build(BuildContext context) {
+    const head = TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, height: 1.3);
+    const cell = TextStyle(color: Colors.white, fontSize: 14, height: 1.3);
+    Widget pad(String t, TextStyle st) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(t, style: st)),
+        );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+      decoration: BoxDecoration(color: _sheetGrey, borderRadius: BorderRadius.circular(20)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Row(
+                children: [
+                  const Icon(Icons.table_chart_outlined, size: 16, color: Colors.white54),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(title, style: const TextStyle(color: Colors.white70, fontSize: 13))),
+                ],
+              ),
+            ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: const TableBorder(horizontalInside: BorderSide(color: Colors.white12)),
+              children: [
+                TableRow(
+                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white30))),
+                  children: [for (final h in table.header) pad(h, head)],
+                ),
+                for (final r in table.rows) TableRow(children: [for (final v in r) pad(v, cell)]),
+              ],
             ),
           ),
-        );
-      }
-      items.add(AnimatedOpacity(duration: const Duration(milliseconds: 400), opacity: opacity, child: line));
-    }
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (r) => const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Colors.transparent, Colors.white],
-        stops: [0, 0.16],
-      ).createShader(r),
-      child: ListView(reverse: true, padding: const EdgeInsets.only(top: 24, bottom: 64), children: items),
+        ],
+      ),
     );
   }
 }

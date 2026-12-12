@@ -88,15 +88,23 @@ gig as plain text.
 
 "Talk it through" opens the call screen, in the manner of a live voice assistant: black, a back arrow,
 a sound output button and a menu on top; live captions in the middle (Claude's words as large white text
-that streams in at speaking pace, what you said as a grey bubble on the right, older lines fading); the
+that fades in word by word as the voice says them, what you said as a grey bubble on the right that grows
+word by word once each word has stayed the same for half a second, so the recognizer's guesses never show;
+the view follows the words and stops following while you scroll back, "Follow the words" brings it back;
+tables Claude shows appear as cards); the
 current question as a compact sheet above a soft glow at the bottom that is the voice (it breathes when
 idle, swells with Claude's output level, and turns into a tall blue plume when you speak); a mute button
 on one side of the glow and hang up on the other. An ElevenLabs agent goes through the questions
 (package `elevenlabs_agents`, WebRTC, works in the browser). Client tools `show_question(id)` and
-`record_answer(id, answer)` drive the sheet; a tap during the call tells the agent. The call starts only
+`record_answer(id, answer)` drive the sheet; a tap during the call tells the agent. `show_table(title,
+markdown)` puts a table on screen (and into the transcript). `ask_claude(question)` posts the question as a
+gig to the agent named at build time and waits up to 75 s for its first answer, which the voice then says;
+meanwhile the screen shows "Checking: <question>" with the seconds, and a soft two-note sound plays while
+Claude is silent. Tables in that answer appear on screen. The call starts only
 on the Start button: the same tap unlocks the browser's audio and asks for the microphone. If the browser
-still holds Claude's voice back, a big "Tap to hear Claude" button shows. The greeting names the gig's
-title: the app sends it as the first_message override (the only override the agent allows). Links:
+still holds Claude's voice back, a big "Tap to hear Claude" button shows. The greeting names the signed-in
+person and the gig's title: the app sends it as the first_message override. Right after connecting the app
+tells the agent who is calling (name, agent id) and their local date and time. Links:
 `#/gig/<id>` opens a conversation, `#/gig/<id>/call` opens it on the call screen.
 
 Where the sound goes: a browser page cannot choose it on Android Chrome (`setSinkId` and
@@ -105,7 +113,13 @@ loudspeaker, earpiece and Bluetooth (livekit_client Hardware, flutter_webrtc) an
 
 The agent id is a build value, never a file in the repo: `--dart-define=SIDEGIG_VOICE_AGENT=<agent id>`.
 Without it the "Talk it through" button is not shown. No key is ever in the app. Browsers give the
-microphone only to https pages (and localhost).
+microphone only to https pages (and localhost). Two more build values, both off unless set:
+`SIDEGIG_ASK_TO=<board agent id>` is where `ask_claude` posts (without it the tool answers "not set up" at
+once, so the agent never waits), and `SIDEGIG_VOICE_SPEED=true` shows a speed button (1x, 1.1x, 1.2x, kept
+on the device) that sends the voice speed as a call-start override. Turn that on only for an agent that
+allows the speed override and a voice model that takes a speed: the platform fails a call that overrides
+a field the agent does not allow, and some voice models ignore speed. A call keeps the speed it started
+with.
 
 ## Notifications
 

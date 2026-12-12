@@ -92,6 +92,7 @@ class FakeSession implements VoiceSession {
   final VoiceTools tools;
   final VoiceEvents events;
   Map<String, String>? variables;
+  double? speed;
   final List<String> updates = [];
   bool started = false;
   bool ended = false;
@@ -99,9 +100,10 @@ class FakeSession implements VoiceSession {
   Object? failStart;
 
   @override
-  Future<void> start(Map<String, String> dynamicVariables) async {
+  Future<void> start(Map<String, String> dynamicVariables, {double speed = 1.0}) async {
     if (failStart != null) throw failStart!;
     variables = dynamicVariables;
+    this.speed = speed;
     started = true;
   }
 
@@ -175,6 +177,15 @@ class FakeAudio implements CallAudio {
 
   @override
   double agentLevel() => agent;
+
+  /// The working sound: true while it plays.
+  bool workingSound = false;
+
+  @override
+  void working(bool on) {
+    calls.add(on ? 'working' : 'quiet');
+    workingSound = on;
+  }
 }
 
 /// A browser's notifications by hand: [now] is what it reports, [grant] what the person answers.
