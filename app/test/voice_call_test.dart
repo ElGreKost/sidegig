@@ -37,11 +37,12 @@ void main() {
     expect(voice.last, isNull);
   });
 
-  test('start passes the agenda as dynamic variables and goes live', () async {
+  test('start passes the agenda and who is calling, and goes live', () async {
     await call.start();
     expect(call.phase, CallPhase.live);
     final v = voice.last!.variables!;
-    expect(v.keys, ['agenda_title', 'agenda']);
+    // Only the two agenda values go to the agent as dynamic variables; the caller's go in the note.
+    expect(v.keys, ['agenda_title', 'agenda', 'caller_name', 'caller_id', 'local_time']);
     expect(v['agenda_title'], 'Launch details');
     expect(v['agenda'], contains('q1 (choice): Which day?'));
   });
@@ -73,7 +74,7 @@ void main() {
     await call.start();
     voice.last!.tools.recordAnswer('q1', 'Mon');
     call.tapped('q1', 'Tue');
-    expect(voice.last!.updates.single, startsWith('Kostis picked Tue for q1 on screen.'));
+    expect(voice.last!.updates.single, startsWith('The caller picked Tue for q1 on screen.'));
     expect(call.spoken, isEmpty);
     await call.hangUp();
     expect(written, isEmpty);

@@ -258,7 +258,7 @@ void main() {
       await tester.tap(find.text('Mon'));
       await settle(tester, 8);
       expect(api.writes, ['say:answer q1: Mon']);
-      expect(s.updates.single, startsWith('Kostis picked Mon for q1 on screen.'));
+      expect(s.updates.single, startsWith('The caller picked Mon for q1 on screen.'));
 
       await tester.tap(find.byTooltip('Hang up'));
       await tester.pumpAndSettle();

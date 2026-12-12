@@ -339,7 +339,7 @@ void main() {
   });
 
   group('transcriptBlock', () {
-    ({bool fromClaude, String text}) c(bool f, String t) => (fromClaude: f, text: t);
+    ({bool fromClaude, String text, String? table}) c(bool f, String t) => (fromClaude: f, text: t, table: null);
 
     test('nothing said gives no block', () {
       expect(transcriptBlock([], 'Kostis'), isNull);
@@ -359,6 +359,13 @@ void main() {
       expect(b, contains(transcriptCut));
       expect(b, contains('γραμμή 399'));
       expect(b, isNot(contains('γραμμή 0 ')));
+    });
+
+    test('a table Claude showed follows its line as markdown rows', () {
+      final b = transcriptBlock([
+        (fromClaude: true, text: 'showed a table: Plan', table: '| A | B |\n|---|---|\n| 1 | 2 |'),
+      ], 'Kostis')!;
+      expect(b, 'call transcript (said on the call)\nClaude: showed a table: Plan\n| A | B |\n|---|---|\n| 1 | 2 |');
     });
   });
 }

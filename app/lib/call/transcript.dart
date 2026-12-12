@@ -4,7 +4,8 @@
 //   Claude: ...
 //   Kostis: ...
 //
-// Every spoken line is on one line, in the order it was said. The server holds 20 KB a message, and
+// Every spoken line is on one line, in the order it was said; a table Claude showed follows its line
+// as markdown rows (each starting with |). The server holds 20 KB a message, and
 // Greek takes two bytes a letter, so the budget is counted in bytes; when a long call does not fit,
 // the oldest lines are left out and the block says so.
 
@@ -19,13 +20,14 @@ const transcriptCut = '(earlier lines left out, the call was long)';
 const _byteBudget = 18000;
 
 /// The block for [lines], or null when nobody said anything. [caller] names the person.
-String? transcriptBlock(List<({bool fromClaude, String text})> lines, String caller) {
+String? transcriptBlock(List<({bool fromClaude, String text, String? table})> lines, String caller) {
   final who = cleanAnswer(caller).isEmpty ? 'Caller' : cleanAnswer(caller).replaceAll(':', '');
   final out = <String>[];
   for (final l in lines) {
     final text = cleanAnswer(l.text);
     if (text.isEmpty) continue;
-    out.add('${l.fromClaude ? 'Claude' : who}: $text');
+    final table = l.table?.trim() ?? '';
+    out.add('${l.fromClaude ? 'Claude' : who}: $text${table.isEmpty ? '' : '\n$table'}');
   }
   if (out.isEmpty) return null;
   var used = utf8.encode(transcriptHeader).length + utf8.encode(transcriptCut).length + 2;

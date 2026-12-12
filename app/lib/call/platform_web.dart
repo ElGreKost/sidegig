@@ -1,5 +1,6 @@
 // Browser helpers for the web build.
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
@@ -107,6 +108,7 @@ class WebCallAudio implements CallAudio {
 
   @override
   void stopMeters() {
+    working(false);
     try {
       final tracks = _mic?.getTracks().toDart ?? const [];
       for (final t in tracks) {
@@ -208,6 +210,44 @@ class WebCallAudio implements CallAudio {
       return math.min(1.0, math.sqrt(sum / _buf.length) * 5);
     } catch (_) {
       return 0;
+    }
+  }
+
+  Timer? _pulse;
+
+  @override
+  void working(bool on) {
+    _pulse?.cancel();
+    _pulse = null;
+    if (!on) return;
+    _blip();
+    _pulse = Timer.periodic(const Duration(milliseconds: 1800), (_) => _blip());
+  }
+
+  /// Two soft notes a fifth apart, quiet and short, like a thinking chime. Through the audio context
+  /// the Start tap unlocked, so the browser lets it play.
+  void _blip() {
+    try {
+      final ctx = _context();
+      if (ctx == null) return;
+      final t0 = ctx.currentTime;
+      for (final (i, hz) in const [(0, 587.33), (1, 880.0)]) {
+        final start = t0 + i * 0.16;
+        final osc = ctx.createOscillator()
+          ..type = 'sine'
+          ..frequency.value = hz;
+        final gain = ctx.createGain();
+        gain.gain
+          ..setValueAtTime(0, start)
+          ..linearRampToValueAtTime(0.035, start + 0.03)
+          ..exponentialRampToValueAtTime(0.0001, start + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.5);
+      }
+    } catch (_) {
+      // No sound is fine: the screen still says Claude is working.
     }
   }
 
