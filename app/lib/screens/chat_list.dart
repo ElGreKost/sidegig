@@ -60,20 +60,19 @@ class _ChatListPaneState extends State<ChatListPane> {
 
   Board get board => widget.board;
 
-  List<ChatFilter> get _chips =>
-      widget.onlyGroups ? const [ChatFilter.unread] : ChatFilter.values;
+  List<ChatFilter> get _chips => widget.onlyGroups ? const [ChatFilter.unread] : ChatFilter.values;
 
   static String _chipLabel(ChatFilter f) => switch (f) {
-        ChatFilter.unread => 'Unread',
-        ChatFilter.people => 'People',
-        ChatFilter.agents => 'Agents',
-        ChatFilter.groups => 'Groups',
-      };
+    ChatFilter.unread => 'Unread',
+    ChatFilter.people => 'People',
+    ChatFilter.agents => 'Agents',
+    ChatFilter.groups => 'Groups',
+  };
 
   /// What a new message to this row is addressed to.
   String _target(ChatEntry e) {
-    if (e.kind == ChatKind.person && !board.recipients.contains(e.key)) return '$personPrefix${e.key}';
-    return e.key;
+    if (e.kind == ChatKind.person && !board.recipients.contains(e.who)) return '$personPrefix${e.who}';
+    return e.who;
   }
 
   @override
@@ -86,12 +85,7 @@ class _ChatListPaneState extends State<ChatListPane> {
         builder: (context, _) {
           var entries = chatsFor(board);
           if (widget.onlyGroups) entries = entries.where((e) => e.kind == ChatKind.group).toList();
-          final sections = sectionChats(
-            entries,
-            pinned: widget.pins.pinned,
-            filter: _filter,
-            isUnread: board.isUnread,
-          );
+          final sections = sectionChats(entries, pinned: widget.pins.pinned, filter: _filter, isUnread: board.isUnread);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -123,7 +117,10 @@ class _ChatListPaneState extends State<ChatListPane> {
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.call, size: 18),
                 label: const Text(callLabel),
-                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
               ),
             ),
           IconButton(
@@ -150,21 +147,29 @@ class _ChatListPaneState extends State<ChatListPane> {
           child: Container(
             height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: cs.outlineVariant)),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: cs.outlineVariant),
+            ),
             child: Row(
               children: [
                 Icon(Icons.search, size: 18, color: cs.onSurfaceVariant),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('Search people, agents and groups',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 13)),
+                  child: Text(
+                    'Search people, agents and groups',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 13),
+                  ),
                 ),
                 if (widget.showShortcut)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(4), border: Border.all(color: cs.outlineVariant)),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: cs.outlineVariant),
+                    ),
                     child: Text('Ctrl K', style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
                   ),
               ],
@@ -225,29 +230,33 @@ class _ChatListPaneState extends State<ChatListPane> {
     void section(String id, String title, List<ChatEntry> rows, {bool highlight = false}) {
       if (rows.isEmpty) return;
       final open = !_collapsed.contains(id);
-      children.add(_SectionHeader(
-        title: title,
-        count: rows.length,
-        open: open,
-        highlight: highlight,
-        onTap: () => setState(() => open ? _collapsed.add(id) : _collapsed.remove(id)),
-      ));
+      children.add(
+        _SectionHeader(
+          title: title,
+          count: rows.length,
+          open: open,
+          highlight: highlight,
+          onTap: () => setState(() => open ? _collapsed.add(id) : _collapsed.remove(id)),
+        ),
+      );
       if (!open) return;
       for (final e in rows) {
         final pinned = widget.pins.isPinned(e.key);
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1),
-          child: ChatRow(
-            entry: e,
-            board: board,
-            preview: chatPreview(e, me, dir),
-            selected: e.holds(widget.selectedGigId),
-            pinned: pinned,
-            onTap: () => widget.onOpen(e),
-            onTogglePin: () => widget.pins.toggle(e.key),
-            onMessage: () => widget.onNew(_target(e)),
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1),
+            child: ChatRow(
+              entry: e,
+              board: board,
+              preview: chatPreview(e, me, dir),
+              selected: e.holds(widget.selectedGigId),
+              pinned: pinned,
+              onTap: () => widget.onOpen(e),
+              onTogglePin: () => widget.pins.toggle(e.key),
+              onMessage: () => widget.onNew(_target(e)),
+            ),
           ),
-        ));
+        );
       }
     }
 
@@ -291,8 +300,10 @@ class _FilterChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: selected ? cs.primary : cs.outlineVariant),
           ),
-          child: Text(label,
-              style: theme.textTheme.labelMedium?.copyWith(color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant)),
+          child: Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant),
+          ),
         ),
       ),
     );
@@ -330,17 +341,21 @@ class _SectionHeader extends StatelessWidget {
               Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
               const SizedBox(width: 4),
               Expanded(
-                child: Text(title,
-                    style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700)),
+                child: Text(
+                  title,
+                  style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700),
+                ),
               ),
               if (highlight)
                 Container(
                   constraints: const BoxConstraints(minWidth: 20),
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(10)),
-                  child: Text('$count',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700)),
+                  child: Text(
+                    '$count',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700),
+                  ),
                 )
               else
                 Text('$count', style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
@@ -355,7 +370,15 @@ class _SectionHeader extends StatelessWidget {
 /// The avatar of a row: round for a person, rounded square for an agent, two circles for a group,
 /// with a presence dot when the board reports one.
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar({super.key, required this.board, required this.id, required this.kind, required this.name, this.size = 40, this.ground});
+  const ChatAvatar({
+    super.key,
+    required this.board,
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.size = 40,
+    this.ground,
+  });
 
   final Board board;
   final String id;
@@ -429,18 +452,18 @@ class _ChatRowState extends State<ChatRow> {
   bool _hover = false;
 
   List<PopupMenuEntry<_RowAction>> _items() => [
-        PopupMenuItem(
-          value: _RowAction.pin,
-          child: _MenuLine(
-            icon: widget.pinned ? Icons.push_pin : Icons.push_pin_outlined,
-            text: widget.pinned ? 'Remove from Favorites' : 'Add to Favorites',
-          ),
-        ),
-        PopupMenuItem(
-          value: _RowAction.message,
-          child: _MenuLine(icon: Icons.edit_square, text: 'New message to ${widget.entry.name}'),
-        ),
-      ];
+    PopupMenuItem(
+      value: _RowAction.pin,
+      child: _MenuLine(
+        icon: widget.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+        text: widget.pinned ? 'Remove from Favorites' : 'Add to Favorites',
+      ),
+    ),
+    PopupMenuItem(
+      value: _RowAction.message,
+      child: _MenuLine(icon: Icons.edit_square, text: 'New message to ${widget.entry.whoName}'),
+    ),
+  ];
 
   void _act(_RowAction? a) {
     switch (a) {
@@ -483,7 +506,10 @@ class _ChatRowState extends State<ChatRow> {
             onSelected: _act,
             itemBuilder: (_) => _items(),
           )
-        : Text(time, style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500));
+        : Text(
+            time,
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+          );
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -505,9 +531,9 @@ class _ChatRowState extends State<ChatRow> {
                 children: [
                   ChatAvatar(
                     board: widget.board,
-                    id: e.key,
+                    id: e.who,
                     kind: e.kind,
-                    name: e.name,
+                    name: e.whoName,
                     ground: bg == Colors.transparent ? shell.pane : bg,
                   ),
                   const SizedBox(width: 11),
@@ -551,7 +577,10 @@ class _ChatRowState extends State<ChatRow> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        SizedBox(height: 20, child: Align(alignment: Alignment.centerRight, child: trailTop)),
+                        SizedBox(
+                          height: 20,
+                          child: Align(alignment: Alignment.centerRight, child: trailTop),
+                        ),
                         const SizedBox(height: 2),
                         if (e.needsYou) CountBadge(e.needsCount) else const SizedBox(height: 18),
                       ],
@@ -604,8 +633,15 @@ class CountBadge extends StatelessWidget {
       child: Center(
         widthFactor: 1,
         heightFactor: 1,
-        child: Text('$count',
-            style: theme.textTheme.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700, fontSize: 12, height: 1.1)),
+        child: Text(
+          '$count',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: cs.onPrimary,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+            height: 1.1,
+          ),
+        ),
       ),
     );
   }

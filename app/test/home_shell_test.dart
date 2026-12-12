@@ -67,27 +67,26 @@ void main() {
     }
     expect(find.text('Needs you'), findsOneWidget);
     expect(find.text('Chats'), findsOneWidget);
-    // The session that needs me is shown by its name, with the gig title as the preview.
-    expect(find.text('kostis-dev'), findsOneWidget);
+    // Each conversation is its own row: its title, and who it is with under it.
     expect(find.text('PR 1230 is ready, merge or wait?'), findsOneWidget);
-    // Two gigs with kostis-dev, one row.
-    expect(find.text('Fix the unread count'), findsNothing);
+    expect(find.text('Fix the unread count'), findsOneWidget);
+    expect(find.text('kostis-dev'), findsNWidgets(2));
+    expect(find.text('Can you check the store listing text?'), findsOneWidget);
     expect(find.text('Giannis'), findsOneWidget);
-    expect(find.text('Giannis: The Play upload passed'), findsOneWidget);
-    expect(find.text('Dev'), findsOneWidget);
-    // A number badge only on the row that needs me (two gigs with it, one needs me).
+    expect(find.text('The Play upload passed'), findsOneWidget);
+    expect(find.text('Dev \u00b7 Giannis'), findsOneWidget);
+    // A number badge only on the conversation that needs me (two with kostis-dev, one needs me).
     expect(find.byType(CountBadge), findsOneWidget);
   });
 
-  testWidgets('wide: tapping a row opens the thread, several gigs show a strip to reach the others', (tester) async {
+  testWidgets('wide: tapping a conversation opens its thread, with no strip of others above it', (tester) async {
     size(tester, 1300, 800);
     await tester.pumpWidget(app(board()));
     await tester.pump();
-    await tester.tap(find.text('kostis-dev'));
+    await tester.tap(find.text('Fix the unread count'));
     await tester.pumpAndSettle();
-    expect(find.text('2 conversations'), findsOneWidget);
-    expect(find.text('Fix the unread count'), findsOneWidget);
     expect(find.text('Launch details'), findsWidgets); // the thread (fake) opened
+    expect(find.textContaining('conversations'), findsNothing);
   });
 
   testWidgets('wide: collapsing a section hides its rows', (tester) async {
@@ -105,13 +104,13 @@ void main() {
     await tester.pumpWidget(app(board()));
     await tester.pump();
     expect(find.text('Favorites'), findsNothing);
-    await tester.longPress(find.text('security'));
+    await tester.longPress(find.text('Weekly dependency scan: no new alerts'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add to Favorites'));
     await tester.pumpAndSettle();
     expect(find.text('Favorites'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('sidegig.pinned_chats'), ['security']);
+    expect(prefs.getStringList('sidegig.pinned_chats'), ['g3']);
   });
 
   testWidgets('wide: the Unread chip with nothing unread says nothing matches', (tester) async {
@@ -136,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
     // Back on the Chat tab with the thread open.
     expect(find.text('Needs you'), findsOneWidget);
-    expect(find.text('2 conversations'), findsOneWidget);
+    expect(find.text('Launch details'), findsWidgets);
   });
 
   testWidgets('wide: You holds the identity and the sign out', (tester) async {
@@ -158,14 +157,15 @@ void main() {
     await tester.pump();
     expect(find.text('Needs you'), findsOneWidget);
     expect(find.text('Unread'), findsOneWidget);
-    await tester.tap(find.text('security'));
+    await tester.tap(find.text('Weekly dependency scan: no new alerts'));
     await tester.pumpAndSettle();
     expect(find.byType(BackButton), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(NavBar), matching: find.text('Groups')));
     await tester.pump();
-    expect(find.text('Dev'), findsWidgets);
+    expect(find.text('The Play upload passed'), findsOneWidget);
+    expect(find.text('Dev \u00b7 Giannis'), findsOneWidget);
   });
 
   testWidgets('hover shows the row menu button', (tester) async {
@@ -175,7 +175,7 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(find.text('security')));
+    await mouse.moveTo(tester.getCenter(find.text('Weekly dependency scan: no new alerts')));
     await tester.pump();
     expect(find.byTooltip('More'), findsOneWidget);
   });
