@@ -62,7 +62,8 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
-  # Inter for the interface, Plus Jakarta Sans for headings (SIL OFL 1.1, licences in fonts/).
+  # The GrowApps faces (SIL OFL 1.1, licences in fonts/): Plus Jakarta Sans for the interface,
+  # Newsreader for headings, Inter only for the letters Plus Jakarta Sans lacks (Greek, Cyrillic).
   fonts:
     - family: Inter
       fonts:
@@ -73,12 +74,21 @@ flutter:
           weight: 700
     - family: PlusJakartaSans
       fonts:
+        - asset: fonts/PlusJakartaSans-Regular.ttf
+        - asset: fonts/PlusJakartaSans-Medium.ttf
+          weight: 500
         - asset: fonts/PlusJakartaSans-SemiBold.ttf
           weight: 600
         - asset: fonts/PlusJakartaSans-Bold.ttf
           weight: 700
         - asset: fonts/PlusJakartaSans-ExtraBold.ttf
           weight: 800
+    - family: Newsreader
+      fonts:
+        - asset: fonts/Newsreader-SemiBold.ttf
+          weight: 600
+        - asset: fonts/Newsreader-Bold.ttf
+          weight: 700
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

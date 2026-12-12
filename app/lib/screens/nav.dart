@@ -1,4 +1,4 @@
-// The four places of the app: Activity, Chat, Groups, You. A slim icon rail on wide screens and a
+// The three places of the app: Activity, Chat, Groups, and the account button at the end. A slim icon rail on wide screens and a
 // bottom tab bar on phones, both built from the same item. A count badge marks what needs the person.
 
 import 'package:flutter/material.dart';
@@ -7,34 +7,31 @@ import '../board.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-enum HomeTab { activity, chat, groups, you }
+enum HomeTab { activity, chat, groups }
 
 extension HomeTabLook on HomeTab {
   String get label => switch (this) {
         HomeTab.activity => 'Activity',
         HomeTab.chat => 'Chat',
         HomeTab.groups => 'Groups',
-        HomeTab.you => 'You',
       };
 
   IconData get icon => switch (this) {
         HomeTab.activity => Icons.notifications_none,
         HomeTab.chat => Icons.chat_bubble_outline,
         HomeTab.groups => Icons.groups_outlined,
-        HomeTab.you => Icons.person_outline,
       };
 
   IconData get activeIcon => switch (this) {
         HomeTab.activity => Icons.notifications,
         HomeTab.chat => Icons.chat_bubble,
         HomeTab.groups => Icons.groups,
-        HomeTab.you => Icons.person,
       };
 }
 
 /// The rail on wide screens, on the dark shell ground.
 class NavRail extends StatelessWidget {
-  const NavRail({super.key, required this.tab, required this.onTab, required this.badges, required this.live});
+  const NavRail({super.key, required this.tab, required this.onTab, required this.badges, required this.live, this.account});
 
   final HomeTab tab;
   final ValueChanged<HomeTab> onTab;
@@ -42,6 +39,9 @@ class NavRail extends StatelessWidget {
   /// The count to show on each tab (absent or 0: none).
   final Map<HomeTab, int> badges;
   final LiveState live;
+
+  /// The account button, at the bottom left as in GrowApps.
+  final Widget? account;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +54,7 @@ class NavRail extends StatelessWidget {
         child: Column(
           children: [
             const SizedBox(height: 18),
-            const BrandMark(size: 28, color: Garden.mint400),
+            BrandMark(size: 28, color: AppTheme.accent(Theme.of(context).colorScheme)),
             const SizedBox(height: 22),
             for (final t in HomeTab.values)
               Padding(
@@ -63,9 +63,10 @@ class NavRail extends StatelessWidget {
               ),
             const Expanded(child: SizedBox.shrink()),
             Padding(
-              padding: const EdgeInsets.only(bottom: 18),
+              padding: const EdgeInsets.only(bottom: 10),
               child: LiveIndicator(live, compact: true),
             ),
+            if (account != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: account),
           ],
         ),
       ),
@@ -75,17 +76,20 @@ class NavRail extends StatelessWidget {
 
 /// The tab bar on phones.
 class NavBar extends StatelessWidget {
-  const NavBar({super.key, required this.tab, required this.onTab, required this.badges});
+  const NavBar({super.key, required this.tab, required this.onTab, required this.badges, this.account});
 
   final HomeTab tab;
   final ValueChanged<HomeTab> onTab;
   final Map<HomeTab, int> badges;
 
+  /// The account button, after the tabs.
+  final Widget? account;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      decoration: BoxDecoration(color: cs.surface, border: Border(top: BorderSide(color: cs.outlineVariant))),
+      decoration: BoxDecoration(color: Shell.of(context).sidebar, border: Border(top: BorderSide(color: cs.outlineVariant))),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -96,6 +100,7 @@ class NavBar extends StatelessWidget {
                 Expanded(
                   child: _NavItem(tab: t, selected: t == tab, badge: badges[t] ?? 0, onTap: () => onTab(t), rail: false),
                 ),
+              if (account != null) Expanded(child: Center(heightFactor: 1, child: account)),
             ],
           ),
         ),
@@ -127,7 +132,7 @@ class _NavItemState extends State<_NavItem> {
     final shell = Shell.of(context);
     final sel = widget.selected;
     final rail = widget.rail;
-    final fg = rail ? (sel ? Colors.white : shell.sidebarText) : (sel ? cs.primary : cs.onSurfaceVariant);
+    final fg = rail ? (sel ? shell.sidebarSelectedText : shell.sidebarText) : (sel ? cs.primary : cs.onSurfaceVariant);
     final tile = rail
         ? (sel ? shell.sidebarSelected : (_hover ? shell.sidebarHover : Colors.transparent))
         : (_hover && !sel ? shell.hover : Colors.transparent);
@@ -146,12 +151,12 @@ class _NavItemState extends State<_NavItem> {
               decoration: BoxDecoration(
                 color: shell.badge,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: rail ? shell.sidebar : cs.surface, width: 1.5),
+                border: Border.all(color: shell.sidebar, width: 1.5),
               ),
               child: Text(
                 '${widget.badge}',
                 textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall?.copyWith(color: Colors.white, fontSize: 10, height: 1.2, fontWeight: FontWeight.w700),
+                style: theme.textTheme.labelSmall?.copyWith(color: Colors.white, fontSize: 12, height: 1.1, fontWeight: FontWeight.w700),
               ),
             ),
           ),
@@ -169,7 +174,7 @@ class _NavItemState extends State<_NavItem> {
           icon,
           const SizedBox(height: 3),
           Text(widget.tab.label,
-              style: theme.textTheme.labelSmall?.copyWith(color: fg, fontSize: 11, fontWeight: sel ? FontWeight.w700 : FontWeight.w600)),
+              style: theme.textTheme.labelSmall?.copyWith(color: fg, fontSize: 12, fontWeight: sel ? FontWeight.w700 : FontWeight.w600)),
         ],
       ),
     );
@@ -194,8 +199,8 @@ class _NavItemState extends State<_NavItem> {
                       Container(
                         width: 3,
                         height: 28,
-                        decoration: const BoxDecoration(
-                          color: Garden.mint400,
+                        decoration: BoxDecoration(
+                          color: shell.sidebarSelectedText,
                           borderRadius: BorderRadius.only(topRight: Radius.circular(3), bottomRight: Radius.circular(3)),
                         ),
                       ),

@@ -5,6 +5,7 @@ import 'package:sidegig_app/board.dart';
 import 'package:sidegig_app/call/audio_output.dart';
 import 'package:sidegig_app/call/voice_call.dart';
 import 'package:sidegig_app/models.dart';
+import 'package:sidegig_app/notify/push.dart';
 
 /// One gig in memory. Writes append to the thread the way the server does.
 class FakeApi extends ApiClient {
@@ -51,6 +52,22 @@ class FakeApi extends ApiClient {
   @override
   Future<List<Gig>> gigList({String? status, int limit = 200}) async => [];
 
+  // Notifications: what the server would hold.
+  bool pushServerOn = true;
+  final List<String> pushEndpoints = [];
+
+  @override
+  Future<PushInfo> pushInfo() async => PushInfo(enabled: pushServerOn, key: 'server-key', devices: pushEndpoints.length);
+
+  @override
+  Future<int> pushSubscribe(PushSubscription sub) async {
+    if (!pushEndpoints.contains(sub.endpoint)) pushEndpoints.add(sub.endpoint);
+    return pushEndpoints.length;
+  }
+
+  @override
+  Future<void> pushUnsubscribe(String endpoint) async => pushEndpoints.remove(endpoint);
+
   @override
   Future<InboxData> inbox() async => InboxData.empty;
 
@@ -75,6 +92,7 @@ class FakeSession implements VoiceSession {
   final VoiceTools tools;
   final VoiceEvents events;
   Map<String, String>? variables;
+  double? speed;
   final List<String> updates = [];
   bool started = false;
   bool ended = false;
@@ -82,9 +100,10 @@ class FakeSession implements VoiceSession {
   Object? failStart;
 
   @override
-  Future<void> start(Map<String, String> dynamicVariables) async {
+  Future<void> start(Map<String, String> dynamicVariables, {double speed = 1.0}) async {
     if (failStart != null) throw failStart!;
     variables = dynamicVariables;
+    this.speed = speed;
     started = true;
   }
 
@@ -158,4 +177,48 @@ class FakeAudio implements CallAudio {
 
   @override
   double agentLevel() => agent;
+
+  /// The working sound: true while it plays.
+  bool workingSound = false;
+
+  @override
+  void working(bool on) {
+    calls.add(on ? 'working' : 'quiet');
+    workingSound = on;
+  }
+}
+
+/// A browser's notifications by hand: [now] is what it reports, [grant] what the person answers.
+class FakePushBrowser implements PushBrowser {
+  FakePushBrowser([this.now = PushState.off]);
+
+  PushState now;
+  bool grant = true;
+  String? keySeen;
+  void Function(String gigId)? onGig;
+
+  static const sub = PushSubscription(endpoint: 'https://push.example/device-1', p256dh: 'p', auth: 'a', label: 'Test browser');
+
+  @override
+  Future<PushState> state() async => now;
+
+  @override
+  Future<PushAnswer> enable(String serverKey) async {
+    keySeen = serverKey;
+    now = grant ? PushState.on : PushState.blocked;
+    return PushAnswer(now, subscription: grant ? sub : null);
+  }
+
+  @override
+  Future<PushAnswer> current() async => PushAnswer(now, subscription: now == PushState.on ? sub : null);
+
+  @override
+  Future<String> disable() async {
+    final had = now == PushState.on;
+    now = PushState.off;
+    return had ? sub.endpoint : '';
+  }
+
+  @override
+  void listen(void Function(String gigId) onGig) => this.onGig = onGig;
 }

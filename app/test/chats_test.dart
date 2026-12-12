@@ -1,4 +1,4 @@
-// The chat list rules: grouping by counterpart, what needs the person, the four sections, pins.
+// The chat list rules: one row per conversation, what needs the person, the four sections, pins.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,57 +47,68 @@ List<ChatEntry> chats(List<Gig> gigs, {Set<String> needs = const {}}) =>
 ChatEntry entry(List<ChatEntry> l, String key) => l.firstWhere((e) => e.key == key);
 
 void main() {
+  setUp(() => chatClock = () => DateTime(2026, 12, 1, 13));
+  tearDown(() => chatClock = DateTime.now);
+
   group('groupChats', () {
-    test('several gigs with one agent are one row, newest first, whoever asked', () {
+    test('each conversation is its own row, titled by the gig, with who it is with under it', () {
       final l = chats([
-        gig('g1', 'kostis-dev', 'kostis', updated: '2026-12-01 09:00'),
-        gig('g2', 'kostis', 'kostis-dev', updated: '2026-12-01 11:00'),
-        gig('g3', 'kostis-dev', 'kostis', updated: '2026-12-01 10:00'),
+        gig('g1', 'kostis-dev', 'kostis', title: 'Old', updated: '2026-12-01 09:00'),
+        gig('g2', 'kostis', 'kostis-dev', title: 'New', updated: '2026-12-01 11:00'),
+        gig('g3', 'kostis-dev', 'kostis', title: 'Mid', updated: '2026-12-01 10:00'),
       ]);
-      expect(l.where((e) => e.key == 'kostis-dev').length, 1);
-      final e = entry(l, 'kostis-dev');
+      expect(l.where((e) => e.who == 'kostis-dev').map((e) => e.key), ['g2', 'g3', 'g1']);
+      final e = entry(l, 'g2');
       expect(e.kind, ChatKind.agent);
-      expect(e.gigs.map((g) => g.id), ['g2', 'g3', 'g1']);
-      expect(e.latest!.id, 'g2');
+      expect(e.name, 'New');
+      expect(e.whoName, 'kostis-dev');
+      expect(e.gigs.single.id, 'g2');
+      expect(chatPreview(e, me, dir), 'kostis-dev');
     });
 
     test('a gig my own agent sends to another person is with that person', () {
-      final l = chats([gig('g1', 'kostis-dev', 'giannis')]);
-      expect(l.map((e) => e.key), contains('giannis'));
-      expect(entry(l, 'giannis').kind, ChatKind.person);
-      expect(l.map((e) => e.key), isNot(contains('kostis-dev')));
+      final e = entry(chats([gig('g1', 'kostis-dev', 'giannis')]), 'g1');
+      expect(e.who, 'giannis');
+      expect(e.kind, ChatKind.person);
     });
 
-    test('a gig to person:<name> and a gig from that person share one person row', () {
+    test('a gig to person:<name> and a gig from that person are both with that person', () {
       final l = chats([gig('g1', 'kostis', 'person:giannis'), gig('g2', 'giannis', 'kostis')]);
-      final e = entry(l, 'giannis');
-      expect(e.kind, ChatKind.person);
-      expect(e.name, 'Giannis');
-      expect(e.gigs.length, 2);
+      for (final id in ['g1', 'g2']) {
+        final e = entry(l, id);
+        expect(e.who, 'giannis');
+        expect(e.kind, ChatKind.person);
+        expect(e.whoName, 'Giannis');
+      }
     });
 
     test('a gig to a person:<me> group is with the asker', () {
-      final l = chats([gig('g1', 'security', 'person:kostis')]);
-      expect(entry(l, 'security').kind, ChatKind.agent);
+      expect(entry(chats([gig('g1', 'security', 'person:kostis')]), 'g1').kind, ChatKind.agent);
     });
 
-    test('a gig sent to a group is a group row, labelled without the prefix', () {
+    test('a gig sent to a group is a group row; the line under it names the group and who started it', () {
       final l = chats([gig('g1', 'giannis', 'dept:dev', title: 'Play upload passed')]);
-      final e = entry(l, 'dept:dev');
+      final e = entry(l, 'g1');
       expect(e.kind, ChatKind.group);
-      expect(e.name, 'Dev');
-      expect(chatPreview(e, me, dir), 'Giannis: Play upload passed');
+      expect(e.name, 'Play upload passed');
+      expect(e.whoName, 'Dev');
+      expect(chatPreview(e, me, dir), 'Dev \u00b7 Giannis');
     });
 
-    test('in a group my own post reads "You: "', () {
-      final e = entry(chats([gig('g1', 'kostis-dev', 'dept:dev', title: 'Heads up')]), 'dept:dev');
-      expect(chatPreview(e, me, dir), 'You: Heads up');
+    test('in a group my own conversation reads "You"', () {
+      final e = entry(chats([gig('g1', 'kostis-dev', 'dept:dev', title: 'Heads up')]), 'g1');
+      expect(chatPreview(e, me, dir), 'Dev \u00b7 You');
     });
 
-    test('board groups without gigs still get a row, after the active ones; person groups do not', () {
-      final l = chats([gig('g1', 'security', 'kostis')]);
-      expect(l.map((e) => e.key), ['security', 'dept:dev', 'dept:product']);
+    test('a gig without a title shows who it is with', () {
+      expect(entry(chats([gig('g1', 'security', 'kostis', title: ' ')]), 'g1').name, 'security');
+    });
+
+    test('board groups nobody wrote to still get a row, after the conversations; person groups do not', () {
+      final l = chats([gig('g1', 'security', 'kostis'), gig('g2', 'giannis', 'dept:dev')]);
+      expect(l.map((e) => e.key), ['g1', 'g2', 'dept:product']);
       expect(entry(l, 'dept:product').gigs, isEmpty);
+      expect(entry(l, 'dept:product').who, 'dept:product');
       expect(chatPreview(entry(l, 'dept:product'), me, dir), 'No messages yet');
     });
 
@@ -106,7 +117,7 @@ void main() {
         gig('g1', 'security', 'kostis', updated: '2026-12-01 08:00'),
         gig('g2', 'kostis-product', 'kostis', updated: '2026-12-02 08:00'),
       ]);
-      expect(l.take(2).map((e) => e.key), ['kostis-product', 'security']);
+      expect(l.take(2).map((e) => e.key), ['g2', 'g1']);
     });
 
     test('without a directory, a key with a colon is still a group', () {
@@ -117,12 +128,15 @@ void main() {
         directory: AgentDirectory.empty,
       );
       expect(l.single.kind, ChatKind.group);
-      expect(l.single.name, 'Ops');
+      expect(l.single.whoName, 'Ops');
     });
 
     test('an unaddressed gig I asked is with whoever holds it', () {
-      final l = chats([gig('g1', 'kostis', '', claimed: 'security')]);
-      expect(l.first.key, 'security');
+      expect(chats([gig('g1', 'kostis', '', claimed: 'security')]).first.who, 'security');
+    });
+
+    test('a gig listed twice is one row', () {
+      expect(chats([gig('g1', 'security', 'kostis'), gig('g1', 'security', 'kostis')]).where((e) => e.key == 'g1').length, 1);
     });
   });
 
@@ -144,31 +158,20 @@ void main() {
       expect(needsYouGigs(inbox).map((g) => g.id), ['h', 'a']);
     });
 
-    test('a row counts only its own gigs that need the person and opens the newest of them', () {
+    test('only the conversation that needs the person carries the badge', () {
       final l = chats([
         gig('g1', 'kostis-dev', 'kostis', updated: '2026-12-01 09:00'),
         gig('g2', 'kostis-dev', 'kostis', updated: '2026-12-01 10:00'),
-        gig('g3', 'kostis-dev', 'kostis', updated: '2026-12-01 11:00'),
-        gig('g4', 'security', 'kostis'),
-      ], needs: {'g1', 'g2'});
-      final e = entry(l, 'kostis-dev');
-      expect(e.needsCount, 2);
-      expect(e.openGig!.id, 'g2');
-      expect(e.latest!.id, 'g3');
-      expect(entry(l, 'security').needsYou, isFalse);
-      expect(entry(l, 'security').openGig!.id, 'g4');
+        gig('g3', 'security', 'kostis'),
+      ], needs: {'g2'});
+      expect(entry(l, 'g2').needsCount, 1);
+      expect(entry(l, 'g1').needsYou, isFalse);
+      expect(entry(l, 'g3').needsYou, isFalse);
+      expect(entry(l, 'g2').openGig!.id, 'g2');
     });
 
     test('a closed gig never needs the person', () {
-      final l = chats([gig('g1', 'kostis-dev', 'kostis', status: 'closed')], needs: {'g1'});
-      expect(entry(l, 'kostis-dev').needsYou, isFalse);
-    });
-
-    test('the session shows by its name and the gig title is the preview', () {
-      final l = chats([gig('g1', 'kostis-dev', 'kostis', title: 'PR 1230 is ready, merge or wait?')], needs: {'g1'});
-      final e = entry(l, 'kostis-dev');
-      expect(e.name, 'kostis-dev');
-      expect(chatPreview(e, me, dir), 'PR 1230 is ready, merge or wait?');
+      expect(entry(chats([gig('g1', 'kostis-dev', 'kostis', status: 'closed')], needs: {'g1'}), 'g1').needsYou, isFalse);
     });
   });
 
@@ -184,30 +187,76 @@ void main() {
     List<String> keys(List<ChatEntry> l) => l.map((e) => e.key).toList();
 
     test('needs you, favorites, chats and groups, each row once', () {
-      final s = sectionChats(all, pinned: {'giannis', 'kostis-dev'});
-      expect(keys(s.needs), ['kostis-dev']);
-      expect(keys(s.favorites), ['giannis']);
-      expect(keys(s.chats), ['security', 'kostis-product']);
-      expect(keys(s.groups), ['dept:dev', 'dept:product']);
+      final s = sectionChats(all, pinned: {'g2', 'g1'});
+      expect(keys(s.needs), ['g1']);
+      expect(keys(s.favorites), ['g2']);
+      expect(keys(s.chats), ['g3', 'g4']);
+      expect(keys(s.groups), ['g5', 'dept:product']);
     });
 
-    test('a pinned group sits in Favorites', () {
-      final s = sectionChats(all, pinned: {'dept:dev'});
-      expect(keys(s.favorites), ['dept:dev']);
+    test('a pinned group conversation sits in Favorites', () {
+      final s = sectionChats(all, pinned: {'g5'});
+      expect(keys(s.favorites), ['g5']);
       expect(keys(s.groups), ['dept:product']);
     });
 
     test('the chips narrow by kind and by unread', () {
-      expect(keys(sectionChats(all, filter: ChatFilter.people).chats), ['giannis']);
-      expect(keys(sectionChats(all, filter: ChatFilter.agents).needs), ['kostis-dev']);
+      expect(keys(sectionChats(all, filter: ChatFilter.people).chats), ['g2']);
+      expect(keys(sectionChats(all, filter: ChatFilter.agents).needs), ['g1']);
       expect(sectionChats(all, filter: ChatFilter.groups).chats, isEmpty);
       final unread = sectionChats(all, filter: ChatFilter.unread, isUnread: (id) => id == 'g3');
-      expect(keys(unread.chats), ['security']);
+      expect(keys(unread.chats), ['g3']);
       expect(unread.needs, isEmpty);
     });
 
     test('empty when nothing passes', () {
       expect(sectionChats(all, filter: ChatFilter.unread).isEmpty, isTrue);
+    });
+  });
+
+  group('account in use', () {
+    final gigs = [
+      gig('a', 'kostis-dev', 'person:giannis', title: 'Note to Giannis'),
+      gig('b', 'giannis', 'kostis', title: 'Giannis asks me'),
+      gig('c', 'kostis-dev', 'person:kostis', title: 'My agent asks me'),
+      gig('d', 'giannis-dev', 'dept:dev', title: 'Dev channel'),
+    ];
+    List<String> keys(String viewer) =>
+        groupChats(gigs: gigs, needsYouIds: const {}, me: me, directory: dir, viewer: viewer)
+            .where((e) => e.gigs.isNotEmpty)
+            .map((e) => e.key)
+            .toList();
+
+    test('as the person: my conversations, also with my agents, and my agents\' channels; not their talk with others',
+        () {
+      expect(keys('kostis')..sort(), ['b', 'c', 'd']);
+    });
+
+    test('as my agent: what it asked or was sent, and its own channels', () {
+      expect(keys('kostis-dev')..sort(), ['a', 'c', 'd']);
+    });
+
+    test('the other side is seen from the account in use', () {
+      final l = groupChats(gigs: gigs, needsYouIds: const {}, me: me, directory: dir, viewer: 'kostis-dev');
+      expect(entry(l, 'a').who, 'giannis');
+      expect(entry(l, 'c').who, 'kostis');
+    });
+  });
+
+  group('Older', () {
+    final now = DateTime(2026, 12, 12, 12);
+    test('closed and quiet conversations fold into Older; new, unread and pinned ones stay', () {
+      final l = chats([
+        gig('fresh', 'giannis', 'kostis', updated: '2026-12-11 09:00'),
+        gig('quiet', 'giannis', 'kostis', updated: '2026-12-05 09:00'),
+        gig('closed', 'giannis', 'kostis', updated: '2026-12-12 09:00', status: 'closed'),
+        gig('unread', 'giannis', 'kostis', updated: '2026-12-01 09:00'),
+        gig('pinned', 'giannis', 'kostis', updated: '2026-12-01 09:00'),
+      ]);
+      final s = sectionChats(l, pinned: {'pinned'}, isUnread: (id) => id == 'unread', now: now);
+      expect(s.older.map((e) => e.key).toList()..sort(), ['closed', 'quiet']);
+      expect(s.chats.map((e) => e.key).toList()..sort(), ['fresh', 'unread']);
+      expect(s.favorites.map((e) => e.key), ['pinned']);
     });
   });
 

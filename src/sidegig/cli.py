@@ -277,11 +277,20 @@ def cmd_serve(a: argparse.Namespace) -> int:
             people = PeopleAuth.load(a.people)
         except (OSError, ValueError) as exc:
             raise Invalid(f"--people {a.people}: {exc}") from None
+    push = None
+    if a.push:
+        if people is None:
+            raise Invalid("--push needs --people: notifications go to the people in that file")
+        from .push import Push
+        try:
+            push = Push(_state_dir(a), a.push)
+        except (OSError, ValueError) as exc:
+            raise Invalid(f"--push: {exc}") from None
     try:
         serve(_state_dir(a), board=a.board, host=hosts, port=a.port, forwarded_allow_ips=a.forwarded_allow_ips,
               allowed_hosts=a.allowed_host or None, give_up_s=a.give_up_minutes * 60.0,
               claim_stale_s=a.claim_stale_minutes * 60.0, rate_per_min=a.rate_per_min, max_text=a.max_text,
-              audit=not a.no_audit, admin_hash=admin_hash, people=people, web=a.web)
+              audit=not a.no_audit, admin_hash=admin_hash, people=people, web=a.web, push=push)
     except ValueError as exc:
         raise Invalid(str(exc)) from None
     return 0
@@ -704,6 +713,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--people", metavar="FILE",
                    help="people who may sign in with Google (Firebase) and use the web app (see people.py)")
     s.add_argument("--web", metavar="DIR", help="serve the people app's web build (app/build/web) at /")
+    s.add_argument("--push", metavar="CONTACT",
+                   help="web push notifications for the people (needs --people and https): mailto:<address> or an "
+                        "https:// address the push services may use to reach you. The key pair is made in the "
+                        "state folder on first start (push_vapid.pem); see push.py")
 
     s = add("migrate-teams", cmd_migrate_teams, "move a single-board server's tokens, groups and events into one "
             "team (idempotent; stop the server first)", parents=(state,))

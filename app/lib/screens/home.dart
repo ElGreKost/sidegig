@@ -6,10 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../board.dart';
+import '../call/audio_output.dart';
 import '../call/call_page.dart';
+import '../call/eleven_session.dart' show elevenSession;
+import '../call/start_call.dart';
+import '../call/voice_call.dart' show VoiceSessionFactory;
 import '../chats.dart';
 import '../deep_link.dart';
 import '../models.dart';
+import '../notify/push.dart';
 import '../pins.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -18,14 +23,28 @@ import 'chat_list.dart';
 import 'chat_thread.dart';
 import 'nav.dart';
 import 'new_conversation.dart';
-import 'you.dart';
+import 'account.dart';
 
 const double _wideBreakpoint = 900;
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.board, this.onSignOut});
+  const HomeShell({
+    super.key,
+    required this.board,
+    this.onSignOut,
+    this.sessionFactory = elevenSession,
+    this.callAudio,
+    this.pushBrowser,
+  });
 
   final Board board;
+
+  /// The sound layer of the calls this shell starts. Tests pass fakes.
+  final VoiceSessionFactory sessionFactory;
+  final CallAudio? callAudio;
+
+  /// The browser's notifications. Tests pass a fake; null means this platform's own.
+  final PushBrowser? pushBrowser;
 
   /// Null when the device itself is the sign-in (a trusted private network): nothing to sign out of.
   final VoidCallback? onSignOut;
@@ -36,9 +55,11 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   final _pins = PinStore();
+  late final PushController _push;
   HomeTab _tab = HomeTab.chat;
   String? _selectedGigId;
   bool _wide = false;
+  bool _callStarting = false;
 
   Board get board => widget.board;
 
@@ -46,6 +67,14 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _pins.load();
+    board.loadViewAs();
+    board.addListener(_onAccount);
+    _push = PushController(api: board.api, browser: widget.pushBrowser ?? createPushBrowser());
+    // A tap on a notification while the app is open lands here; with the app closed it is a launch link.
+    _push.browser.listen((gigId) {
+      if (mounted) _open(gigId, toChat: true);
+    });
+    _push.load().then((_) => _askAboutNotifications());
     // A link to a gig (`#/gig/<id>`, `#/gig/<id>/call`) opens it once the first frame is up.
     final link = takeLaunchLink();
     if (link != null) {
@@ -53,18 +82,64 @@ class _HomeShellState extends State<HomeShell> {
         if (!mounted) return;
         _open(link.gigId);
         if (link.call) {
-          Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => CallPage(board: board, gigId: link.gigId),
-          ));
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => CallPage(
+                board: board,
+                gigId: link.gigId,
+                sessionFactory: widget.sessionFactory,
+                audio: widget.callAudio,
+              ),
+            ),
+          );
         }
       });
     }
   }
 
+  String? _lastViewAs;
+
+  /// Switching account closes a conversation the new one is not part of.
+  void _onAccount() {
+    final v = board.viewAs;
+    if (_lastViewAs == null) {
+      _lastViewAs = v;
+      return;
+    }
+    if (v == _lastViewAs || !mounted) return;
+    _lastViewAs = v;
+    setState(() => _selectedGigId = null);
+  }
+
   @override
   void dispose() {
+    board.removeListener(_onAccount);
     _pins.dispose();
+    _push.dispose();
     super.dispose();
+  }
+
+  /// Once per browser, after sign-in: offers notifications. The account menu offers it again while off.
+  Future<void> _askAboutNotifications() async {
+    if (!mounted || !await _push.shouldAsk() || !mounted) return;
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Turn on notifications?'),
+        content: const Text(pushPitch),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Not now')),
+          // The browser asks its own question only from a tap, so the tap itself starts it.
+          FilledButton(
+            onPressed: () {
+              _push.enable();
+              Navigator.of(context).pop(true);
+            },
+            child: const Text('Turn on'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Opens a gig's chat: beside the list on wide screens, as a page on phones. [toChat] also moves a
@@ -76,7 +151,11 @@ class _HomeShellState extends State<HomeShell> {
         if (toChat && _tab != HomeTab.groups) _tab = HomeTab.chat;
       });
     } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatThreadPage(board: board, gigId: gigId)));
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatThreadPage(board: board, gigId: gigId),
+        ),
+      );
     }
   }
 
@@ -86,7 +165,7 @@ class _HomeShellState extends State<HomeShell> {
       _open(g.id);
     } else {
       // A group nobody has written to yet: the only thing to do is to start a message.
-      _newConversation(e.key);
+      _newConversation(e.who);
     }
   }
 
@@ -98,43 +177,63 @@ class _HomeShellState extends State<HomeShell> {
         builder: (_) => NewConversationScreen(board: board, asDialog: true, initialTo: to),
       );
     } else {
-      id = await Navigator.of(context).push<String>(MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => NewConversationScreen(board: board, initialTo: to),
-      ));
+      id = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => NewConversationScreen(board: board, initialTo: to),
+        ),
+      );
     }
     if (id != null && mounted) _open(id);
   }
 
+  /// The Call Claude button: posts the call's gig, then opens the call screen on it.
+  Future<void> _callClaude() async {
+    if (_callStarting) return;
+    setState(() => _callStarting = true);
+    try {
+      await startCall(context, board, sessionFactory: widget.sessionFactory, audio: widget.callAudio);
+    } finally {
+      if (mounted) setState(() => _callStarting = false);
+    }
+  }
+
   Future<void> _search() async {
-    final id = await showDialog<String>(context: context, builder: (_) => QuickSwitcher(board: board));
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => QuickSwitcher(board: board),
+    );
     if (id != null && mounted) _open(id);
   }
 
   Map<HomeTab, int> _badges() {
-    final needs = needsYouGigs(board.inbox);
+    final needs = needsYouFor(board);
     final entries = chatsFor(board).where((e) => e.needsYou).length;
     return {HomeTab.activity: needs.length, HomeTab.chat: entries};
   }
 
   Widget _pane(HomeTab t) => switch (t) {
-        HomeTab.activity => ActivityPane(
-            board: board,
-            selectedGigId: _selectedGigId,
-            onOpen: (id) => _open(id, toChat: true),
-          ),
-        HomeTab.chat || HomeTab.groups => ChatListPane(
-            board: board,
-            pins: _pins,
-            selectedGigId: _selectedGigId,
-            onlyGroups: t == HomeTab.groups,
-            showShortcut: _wide,
-            onOpen: _openEntry,
-            onNew: _newConversation,
-            onSearch: _search,
-          ),
-        HomeTab.you => YouPane(board: board, onSignOut: widget.onSignOut),
-      };
+    HomeTab.activity => ActivityPane(
+      board: board,
+      selectedGigId: _selectedGigId,
+      onOpen: (id) => _open(id, toChat: true),
+    ),
+    HomeTab.chat || HomeTab.groups => ChatListPane(
+      board: board,
+      pins: _pins,
+      selectedGigId: _selectedGigId,
+      onlyGroups: t == HomeTab.groups,
+      showShortcut: _wide,
+      onOpen: _openEntry,
+      onNew: _newConversation,
+      onSearch: _search,
+      onCall: _callClaude,
+      callBusy: _callStarting,
+    ),
+  };
+
+  Widget _account({required bool phone}) =>
+      AccountButton(board: board, push: _push, onSignOut: widget.onSignOut, size: phone ? 28 : 36, showName: phone);
 
   @override
   Widget build(BuildContext context) {
@@ -145,10 +244,12 @@ class _HomeShellState extends State<HomeShell> {
       },
       child: Focus(
         autofocus: true,
-        child: LayoutBuilder(builder: (context, constraints) {
-          _wide = constraints.maxWidth >= _wideBreakpoint;
-          return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
-        }),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            _wide = constraints.maxWidth >= _wideBreakpoint;
+            return _wide ? _buildWide(constraints.maxWidth) : _buildNarrow();
+          },
+        ),
       ),
     );
   }
@@ -163,16 +264,16 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           ListenableBuilder(
             listenable: board,
-            builder: (context, _) => NavRail(
-              tab: _tab,
-              onTab: (t) => setState(() => _tab = t),
-              badges: _badges(),
-              live: board.live,
-            ),
+            builder: (context, _) =>
+                NavRail(
+                  tab: _tab,
+                  onTab: (t) => setState(() => _tab = t),
+                  badges: _badges(),
+                  live: board.live,
+                  account: _account(phone: false),
+                ),
           ),
-          if (_tab == HomeTab.you)
-            Expanded(child: _pane(HomeTab.you))
-          else ...[
+          ...[
             SizedBox(width: listWidth, child: _pane(_tab)),
             VerticalDivider(width: 1, color: cs.outlineVariant),
             Expanded(
@@ -182,7 +283,7 @@ class _HomeShellState extends State<HomeShell> {
                       title: 'Pick a conversation',
                       body: 'Choose one from the list to read it and join in, or start a new one with the pencil.',
                     )
-                  : ChatThread(board: board, gigId: id, onPick: (g) => setState(() => _selectedGigId = g)),
+                  : ChatThread(board: board, gigId: id),
             ),
           ],
         ],
@@ -194,14 +295,16 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: IndexedStack(
-          index: _tab.index,
-          children: [for (final t in HomeTab.values) _pane(t)],
-        ),
+        child: IndexedStack(index: _tab.index, children: [for (final t in HomeTab.values) _pane(t)]),
       ),
       bottomNavigationBar: ListenableBuilder(
         listenable: board,
-        builder: (context, _) => NavBar(tab: _tab, onTab: (t) => setState(() => _tab = t), badges: _badges()),
+        builder: (context, _) => NavBar(
+          tab: _tab,
+          onTab: (t) => setState(() => _tab = t),
+          badges: _badges(),
+          account: _account(phone: true),
+        ),
       ),
     );
   }
@@ -229,11 +332,13 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
 
   List<Gig> _matches() {
     final q = _query.text.trim().toLowerCase();
-    final gigs = widget.board.gigs.where((g) =>
-        q.isEmpty ||
-        g.title.toLowerCase().contains(q) ||
-        g.asker.toLowerCase().contains(q) ||
-        g.toAgent.toLowerCase().contains(q));
+    final gigs = widget.board.gigs.where(
+      (g) =>
+          q.isEmpty ||
+          g.title.toLowerCase().contains(q) ||
+          g.asker.toLowerCase().contains(q) ||
+          g.toAgent.toLowerCase().contains(q),
+    );
     return gigs.take(30).toList();
   }
 
@@ -293,9 +398,11 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
               child: matches.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text('No conversation matches.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                      child: Text(
+                        'No conversation matches.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                      ),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -323,9 +430,15 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(g.title,
-                                            maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
-                                        RouteLine(from: g.asker, to: g.toAgent),
+                                        Text(
+                                          g.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleSmall,
+                                        ),
+                                        RouteLine(
+                                            from: nameOf(g.asker, widget.board.me, widget.board.directory),
+                                            to: nameOf(g.toAgent, widget.board.me, widget.board.directory)),
                                       ],
                                     ),
                                   ),
@@ -342,8 +455,10 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
             Container(
               color: cs.surfaceContainerLow,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Text('↑ ↓ to move  ·  Enter to open  ·  Esc to close',
-                  style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
+              child: Text(
+                '↑ ↓ to move  ·  Enter to open  ·  Esc to close',
+                style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+              ),
             ),
           ],
         ),

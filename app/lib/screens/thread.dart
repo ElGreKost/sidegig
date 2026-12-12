@@ -2,7 +2,9 @@
 // avatar and name, consecutive messages from one sender are grouped, days get a divider, answers are
 // highlighted, and status lines (picked up, closed) are quiet rows. The composer sits at the bottom.
 //
-// Who may write depends on the "Speak as" choice:
+// The person writes as the account the app is in (board.viewAs, switched in the account menu). Where
+// that account may not write, one of their own agents that may is used, and the composer says which.
+// Who may write:
 //   the gig's asker: follow-up (gig_followup), and may close it (gig_close)
 //   the agent it was sent to (or a member of that group), the holder, or the
 //   last answerer: reply (gig_say)
@@ -15,6 +17,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../board.dart';
+import '../chats.dart' show nameOf;
 import '../gig_writer.dart';
 import '../call/call_page.dart';
 import '../call/eleven_session.dart' show voiceEnabled;
@@ -52,7 +55,6 @@ class _ThreadViewState extends State<ThreadView> {
   bool _sending = false;
   late int _seenRevision;
   late String _speaker;
-  bool _speakerPicked = false; // the person chose in Speak as: never override it
   final Map<String, RecordedAnswer> _pendingAnswers = {}; // sent from a card, not in the thread yet
 
   Board get board => widget.board;
@@ -60,7 +62,7 @@ class _ThreadViewState extends State<ThreadView> {
   @override
   void initState() {
     super.initState();
-    _speaker = board.me.agent;
+    _speaker = board.viewAs;
     _seenRevision = board.revisionOf(widget.gigId);
     board.addListener(_onBoardChanged);
     _text.addListener(_onTextChanged);
@@ -98,9 +100,8 @@ class _ThreadViewState extends State<ThreadView> {
       _markSeen();
       _load(quiet: true);
     }
-    if (!board.me.canActAs.contains(_speaker) && mounted) {
-      setState(() => _speaker = board.me.agent);
-    }
+    final want = _pickSpeaker(_thread);
+    if (want != _speaker && mounted) setState(() => _speaker = want);
   }
 
   /// Loads the thread. Overlapping calls collapse into one extra reload.
@@ -117,12 +118,7 @@ class _ThreadViewState extends State<ThreadView> {
       setState(() {
         _thread = t;
         _error = null;
-        if (!_speakerPicked && _modeFor(t) == WriteMode.none) {
-          // One of the person's own agents asked or was asked: speak as that one.
-          _speaker = board.me.canActAs.firstWhere(
-              (id) => _modeFor(t, id) != WriteMode.none,
-              orElse: () => _speaker);
-        }
+        _speaker = _pickSpeaker(t);
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -139,6 +135,17 @@ class _ThreadViewState extends State<ThreadView> {
         _load(quiet: true);
       }
     }
+  }
+
+  /// The account the app is in, or, where it may not write, the first of the person's own that may.
+  String _pickSpeaker(GigThread? t) {
+    final v = board.viewAs;
+    if (t == null) return v;
+    // A question one of my agents sent me is mine to answer, also from that agent's account.
+    final me = board.me.agent;
+    if (v != me && t.meta.asker == v && writeModeFor(board, t, me) == WriteMode.answerer) return me;
+    if (writeModeFor(board, t, v) != WriteMode.none) return v;
+    return defaultSpeaker(board, t);
   }
 
   WriteMode _modeFor(GigThread t, [String? as]) => writeModeFor(board, t, as ?? _speaker);
@@ -211,13 +218,14 @@ class _ThreadViewState extends State<ThreadView> {
 
     final canClose = t != null && _modeFor(t) == WriteMode.asker && !t.meta.isClosed;
     return ColoredBox(
-      color: cs.surface,
+      color: AppTheme.ground(cs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Header(
+            nameOf: (id) => nameOf(id, board.me, board.directory),
             gig: t?.meta,
-            other: t == null ? null : counterpart(t.meta, board.me),
+            other: t == null ? null : counterpart(t.meta, board.me, board.viewAs),
             leading: widget.leading,
             onRefresh: () => _load(),
             onClose: canClose && !_sending ? _close : null,
@@ -262,7 +270,7 @@ class _ThreadViewState extends State<ThreadView> {
           time.difference(pt) < _groupGap;
       if (qs != null && index == qs.messageIndex) {
         final n = qs.questions.items.length;
-        final plain = qs.parsed.plain;
+        final plain = index == 0 ? withoutTitle(qs.parsed.plain, t.meta.title) : qs.parsed.plain;
         items.add(_MessageRow(
           message: ThreadMessage(
             kind: m.kind,
@@ -345,7 +353,7 @@ class _ThreadViewState extends State<ThreadView> {
               ),
             ),
           if (open && mode == WriteMode.none)
-            Text('Pick one of yours in Speak as to answer here.',
+            Text('Only the people in this conversation can answer here.',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         ],
       ),
@@ -356,58 +364,29 @@ class _ThreadViewState extends State<ThreadView> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final mode = _modeFor(t);
-    final me = board.me;
     final canSend = mode != WriteMode.none && _hadText && !_sending;
     final wide = MediaQuery.sizeOf(context).width >= 600;
 
-    final speakAs = PopupMenuButton<String>(
-      tooltip: 'Speak as',
-      enabled: !_sending && me.canActAs.length > 1,
-      position: PopupMenuPosition.over,
-      onSelected: (v) => setState(() {
-        _speakerPicked = true;
-        _speaker = v;
-      }),
-      itemBuilder: (_) => [
-        PopupMenuItem<String>(
-          enabled: false,
-          height: 30,
-          child: Text('SPEAK AS', style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 0.9)),
-        ),
-        for (final id in me.canActAs)
-          PopupMenuItem<String>(
-            value: id,
-            height: 40,
+    // No picker: the person writes as the account the app is in. Only when that account may not write
+    // here and one of their agents does, a quiet line says which.
+    final Widget speakAs = _speaker == board.viewAs
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(left: 6),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Avatar(id, size: 22),
-                const SizedBox(width: 10),
-                Expanded(child: Text(id, overflow: TextOverflow.ellipsis)),
-                if (id == _speaker) Icon(Icons.check, size: 16, color: cs.primary),
+                Avatar(_speaker, size: 18),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text('as ${nameOf(_speaker, board.me, board.directory)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+                ),
               ],
             ),
-          ),
-      ],
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), color: cs.surfaceContainerLow),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Avatar(_speaker, size: 20),
-            const SizedBox(width: 7),
-            Flexible(
-              child: Text(_speaker,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurface)),
-            ),
-            if (me.canActAs.length > 1) ...[
-              const SizedBox(width: 2),
-              Icon(Icons.expand_more, size: 16, color: cs.onSurfaceVariant),
-            ],
-          ],
-        ),
-      ),
-    );
+          );
 
     final Widget field;
     if (mode == WriteMode.none) {
@@ -420,8 +399,7 @@ class _ThreadViewState extends State<ThreadView> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Only the asker or the agent it was sent to can write here. '
-                'Pick one of yours in Speak as, or start a new conversation.',
+                'Only the people in this conversation can write here.',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
@@ -429,7 +407,7 @@ class _ThreadViewState extends State<ThreadView> {
         ),
       );
     } else {
-      final to = mode == WriteMode.asker ? t.meta.toAgent : t.meta.asker;
+      final to = nameOf(mode == WriteMode.asker ? t.meta.toAgent : t.meta.asker, board.me, board.directory);
       field = Focus(
         onKeyEvent: _onKey,
         child: TextField(
@@ -491,10 +469,10 @@ class _ThreadViewState extends State<ThreadView> {
               builder: (context, child) => Container(
                 decoration: BoxDecoration(
                   color: cs.surface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: _focus.hasFocus ? cs.onSurface.withValues(alpha: 0.45) : cs.outline.withValues(alpha: 0.45),
-                    width: _focus.hasFocus ? 1.3 : 1,
+                    color: _focus.hasFocus ? AppTheme.accent(cs) : cs.outline.withValues(alpha: 0.45),
+                    width: _focus.hasFocus ? 1.5 : 1,
                   ),
                   boxShadow: _focus.hasFocus
                       ? [BoxShadow(color: cs.onSurface.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, 2))]
@@ -546,9 +524,18 @@ class _ThreadViewState extends State<ThreadView> {
 
 /// The channel header: who the conversation is with, its title, status and actions.
 class _Header extends StatelessWidget {
-  const _Header({required this.gig, required this.other, required this.leading, required this.onRefresh, this.onClose});
+  const _Header(
+      {required this.gig,
+      required this.other,
+      required this.leading,
+      required this.onRefresh,
+      required this.nameOf,
+      this.onClose});
 
   final Gig? gig;
+
+  /// Turns an id into the name people read ("person:kostis" is "Kostis").
+  final String Function(String id) nameOf;
   final String? other;
   final Widget? leading;
   final VoidCallback onRefresh;
@@ -583,7 +570,10 @@ class _Header extends StatelessWidget {
                       const SizedBox(height: 3),
                       Row(
                         children: [
-                          Flexible(child: RouteLine(from: g.asker, to: g.toAgent)),
+                          Flexible(
+                              child: RouteLine(
+                                  from: nameOf(g.asker),
+                                  to: nameOf(g.toAgent))),
                           if (claimed != null && claimed != g.toAgent) ...[
                             Text('  ·  ', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                             Flexible(
@@ -663,7 +653,7 @@ class _MessageRowState extends State<_MessageRow> {
                   padding: const EdgeInsets.only(top: 3),
                   child: Text(hourMinute(time),
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 10.5)),
+                      style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
                 )
               : null),
     );
@@ -693,7 +683,6 @@ class _MessageRowState extends State<_MessageRow> {
                         Text('Answer',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: cs.brightness == Brightness.dark ? Garden.soil900 : Colors.white,
-                              fontSize: 10.5,
                             )),
                       ],
                     ),
@@ -760,7 +749,7 @@ class _StatusRow extends StatelessWidget {
               TextSpan(children: [
                 if (who.isNotEmpty) TextSpan(text: '$who  ', style: muted?.copyWith(fontWeight: FontWeight.w600)),
                 TextSpan(text: m.text.isEmpty ? '' : m.text),
-                if (time.isNotEmpty) TextSpan(text: '   $time', style: muted?.copyWith(fontSize: 11.5)),
+                if (time.isNotEmpty) TextSpan(text: '   $time', style: muted?.copyWith(fontSize: 12)),
               ]),
               style: muted,
             ),

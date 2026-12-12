@@ -16,6 +16,14 @@ class ThreadQuestions {
   QuestionSet get questions => parsed.questions!;
 }
 
+/// The board starts a gig's first message with its title, which the header already shows: next to
+/// question cards that line only repeats it, so it is left out.
+String withoutTitle(String text, String title) {
+  final t = title.trim();
+  if (t.isEmpty || !text.startsWith(t)) return text;
+  return text.substring(t.length).trim();
+}
+
 /// The first message with a valid questions block, or null when the gig has none.
 /// Answer lines count only in later messages (the asker's own text may show an example line).
 ThreadQuestions? questionsOf(GigThread t) {

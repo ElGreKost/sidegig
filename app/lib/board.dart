@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
@@ -57,6 +58,46 @@ class Board extends ChangeNotifier {
     if ((_seen[gigId] ?? 0) == rev) return;
     _seen[gigId] = rev;
     _notify();
+  }
+
+  // ------------------------------------------------------------- account in use
+
+  static const _viewAsKey = 'sidegig.view_as';
+  String? _viewAs;
+
+  /// The account the app is in: the person by default, or one of the agents they may act as. The
+  /// lists show only that account's conversations and it is the one that writes (Kostis, 12 Dec
+  /// 2026: "according to which account I'm in, see the according messages").
+  String get viewAs {
+    final v = _viewAs;
+    return v != null && me.canActAs.contains(v) ? v : me.agent;
+  }
+
+  /// Reads the account saved in this browser. Without storage the app stays on the person.
+  Future<void> loadViewAs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_viewAsKey);
+      if (saved != null && saved != _viewAs) {
+        _viewAs = saved;
+        _notify();
+      }
+    } catch (_) {
+      // No storage here.
+    }
+  }
+
+  Future<void> setViewAs(String id) async {
+    if (!me.canActAs.contains(id) || id == viewAs) return;
+    _viewAs = id;
+    _epoch++;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_viewAsKey, id);
+    } catch (_) {
+      // Kept for this run only.
+    }
   }
 
   /// Every agent id and group key a new conversation can be sent to.

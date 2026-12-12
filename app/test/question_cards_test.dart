@@ -258,7 +258,7 @@ void main() {
       await tester.tap(find.text('Mon'));
       await settle(tester, 8);
       expect(api.writes, ['say:answer q1: Mon']);
-      expect(s.updates.single, startsWith('Kostis picked Mon for q1 on screen.'));
+      expect(s.updates.single, startsWith('The caller picked Mon for q1 on screen.'));
 
       await tester.tap(find.byTooltip('Hang up'));
       await tester.pumpAndSettle();
@@ -298,7 +298,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('a gig with no questions says so and never builds a call', (tester) async {
+    testWidgets('a gig with no questions opens as an open conversation: Start, no cards, nothing says "no questions"', (tester) async {
       final api = FakeApi(firstText: 'Just talk to me.');
       final voice = FakeVoice();
       await tester.pumpWidget(MaterialApp(
@@ -306,8 +306,10 @@ void main() {
         home: CallPage(board: fakeBoard(api), gigId: 'g1', sessionFactory: voice.call, audio: FakeAudio()),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('This conversation has no questions'), findsOneWidget);
-      expect(find.text('Start'), findsNothing);
+      expect(find.text('This conversation has no questions'), findsNothing);
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.byType(QuestionCards), findsNothing);
+      expect(voice.last, isNull); // nothing starts by itself
     });
   });
 }

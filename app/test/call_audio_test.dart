@@ -178,31 +178,21 @@ void main() {
       await hangUp(tester);
     });
 
-    testWidgets('captions: Claude as large text, what you said as a bubble, both from the line', (tester) async {
+    testWidgets('captions: Claude as large text, what you said as a bubble once your words settle', (tester) async {
       final (_, v) = await openCall(tester);
       v.last!.events.onAgentText!("Hi Kostis, it's your Claude session.", true);
       v.last!.events.onUserText!('Now is fine', false);
       await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('Now is'), findsNothing, reason: 'a word shows only once it settles');
+      await tester.pump(const Duration(milliseconds: 800));
       expect(find.text('Now is fine'), findsOneWidget);
       v.last!.events.onUserText!('Now is fine, go ahead', true);
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('Now is fine'), findsNothing, reason: 'the live line is replaced by the final one');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Now is fine'), findsNothing, reason: 'the live line grows into the final one');
       expect(find.text('Now is fine, go ahead'), findsOneWidget);
-      // Claude's whole line streams in at speaking pace: after enough time every word is there.
+      // No voice events: after a while the whole line is shown, and nothing unsaid is laid out before.
       await tester.pump(const Duration(milliseconds: 3000));
-      // The part already said is the whole line, with nothing held back.
-      final said = <String>[];
-      void walk(InlineSpan span) {
-        if (span is! TextSpan) return;
-        final kids = span.children ?? const <InlineSpan>[];
-        if (kids.length == 2) said.add('${kids[0].toPlainText()}|${kids[1].toPlainText()}');
-        kids.forEach(walk);
-      }
-
-      for (final r in tester.widgetList<RichText>(find.byType(RichText))) {
-        walk(r.text);
-      }
-      expect(said, ["Hi Kostis, it's your Claude session.|"]);
+      expect(find.text("Hi Kostis, it's your Claude session."), findsOneWidget);
       await hangUp(tester);
     });
   });
@@ -223,29 +213,21 @@ void main() {
       const line = 'One two three four five six seven eight nine ten eleven twelve';
       v.last!.events.onSpeaking(true);
       v.last!.events.onAgentText!(line, true);
-      List<String> said() {
-        final out = <String>[];
-        void walk(InlineSpan span) {
-          if (span is! TextSpan) return;
-          final kids = span.children ?? const <InlineSpan>[];
-          if (kids.length == 2) out.add('${kids[0].toPlainText()}|${kids[1].toPlainText()}');
-          kids.forEach(walk);
-        }
-
-        for (final r in tester.widgetList<RichText>(find.byType(RichText))) {
-          walk(r.text);
-        }
-        return out;
-      }
+      String shown() => tester
+          .widgetList<RichText>(find.byType(RichText))
+          .map((r) => r.text.toPlainText())
+          .firstWhere((t) => t.startsWith('One'), orElse: () => '');
 
       await tester.pump(const Duration(milliseconds: 700));
-      expect(said().single.split('|').first.split(' ').length, lessThan(12), reason: 'not all said yet');
-      expect(said().single.split('|').last, isNotEmpty);
-      // Claude stops: the rest is shown at once, with no new event needed to trigger it.
+      final part = shown();
+      expect(part, isNotEmpty);
+      expect(line.startsWith(part), isTrue, reason: 'only the words already said are laid out');
+      expect(part.split(' ').length, lessThan(12), reason: 'not all said yet');
+      // Claude stops: the rest follows, with no new event needed to trigger it.
       v.last!.events.onSpeaking(false);
       await tester.pump(const Duration(milliseconds: 1500));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(said().single, '$line|');
+      expect(shown(), line);
       await tester.tap(find.byTooltip('Hang up'));
       await tester.pumpAndSettle();
     });

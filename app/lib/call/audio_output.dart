@@ -63,6 +63,9 @@ abstract class CallAudio {
 
   /// 0 to 1, how loud the agent is (its voice track), or 0 when it cannot be read.
   double agentLevel();
+
+  /// A soft, quiet pulse while Claude works on something and is not talking ([on] false stops it).
+  void working(bool on);
 }
 
 class NoCallAudio implements CallAudio {
@@ -95,4 +98,7 @@ class NoCallAudio implements CallAudio {
 
   @override
   double agentLevel() => 0;
+
+  @override
+  void working(bool on) {}
 }
