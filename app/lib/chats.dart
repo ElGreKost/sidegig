@@ -136,6 +136,12 @@ List<Gig> needsYouFor(Board board, {String? as}) {
   return out;
 }
 
+/// What needs the person ([needsYouFor]) and was not opened since it last changed: what the
+/// counts on the tabs and the accounts show (Kostis, 12 Dec 2026: a count for things already read
+/// "is off"). The Activity list itself still shows everything that waits.
+List<Gig> newNeedsYouFor(Board board, {String? as}) =>
+    needsYouFor(board, as: as).where((g) => !board.openedSinceChange(g)).toList();
+
 bool isGroupKey(String key, AgentDirectory dir) =>
     !key.startsWith(personPrefix) && (dir.groups.containsKey(key) || key.contains(':'));
 
