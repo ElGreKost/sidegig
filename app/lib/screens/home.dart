@@ -436,7 +436,9 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.titleSmall,
                                         ),
-                                        RouteLine(from: g.asker, to: g.toAgent),
+                                        RouteLine(
+                                            from: nameOf(g.asker, widget.board.me, widget.board.directory),
+                                            to: nameOf(g.toAgent, widget.board.me, widget.board.directory)),
                                       ],
                                     ),
                                   ),

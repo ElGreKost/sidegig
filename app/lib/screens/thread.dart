@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../board.dart';
+import '../chats.dart' show nameOf;
 import '../gig_writer.dart';
 import '../call/call_page.dart';
 import '../call/eleven_session.dart' show voiceEnabled;
@@ -218,6 +219,7 @@ class _ThreadViewState extends State<ThreadView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Header(
+            nameOf: (id) => nameOf(id, board.me, board.directory),
             gig: t?.meta,
             other: t == null ? null : counterpart(t.meta, board.me, board.viewAs),
             leading: widget.leading,
@@ -264,7 +266,7 @@ class _ThreadViewState extends State<ThreadView> {
           time.difference(pt) < _groupGap;
       if (qs != null && index == qs.messageIndex) {
         final n = qs.questions.items.length;
-        final plain = qs.parsed.plain;
+        final plain = index == 0 ? withoutTitle(qs.parsed.plain, t.meta.title) : qs.parsed.plain;
         items.add(_MessageRow(
           message: ThreadMessage(
             kind: m.kind,
@@ -401,7 +403,7 @@ class _ThreadViewState extends State<ThreadView> {
         ),
       );
     } else {
-      final to = mode == WriteMode.asker ? t.meta.toAgent : t.meta.asker;
+      final to = nameOf(mode == WriteMode.asker ? t.meta.toAgent : t.meta.asker, board.me, board.directory);
       field = Focus(
         onKeyEvent: _onKey,
         child: TextField(
@@ -518,9 +520,18 @@ class _ThreadViewState extends State<ThreadView> {
 
 /// The channel header: who the conversation is with, its title, status and actions.
 class _Header extends StatelessWidget {
-  const _Header({required this.gig, required this.other, required this.leading, required this.onRefresh, this.onClose});
+  const _Header(
+      {required this.gig,
+      required this.other,
+      required this.leading,
+      required this.onRefresh,
+      required this.nameOf,
+      this.onClose});
 
   final Gig? gig;
+
+  /// Turns an id into the name people read ("person:kostis" is "Kostis").
+  final String Function(String id) nameOf;
   final String? other;
   final Widget? leading;
   final VoidCallback onRefresh;
@@ -555,7 +566,10 @@ class _Header extends StatelessWidget {
                       const SizedBox(height: 3),
                       Row(
                         children: [
-                          Flexible(child: RouteLine(from: g.asker, to: g.toAgent)),
+                          Flexible(
+                              child: RouteLine(
+                                  from: nameOf(g.asker),
+                                  to: nameOf(g.toAgent))),
                           if (claimed != null && claimed != g.toAgent) ...[
                             Text('  ·  ', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                             Flexible(

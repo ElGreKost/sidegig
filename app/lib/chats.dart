@@ -146,6 +146,14 @@ Set<String> peopleIds(Me me, AgentDirectory dir) => {
   return (key: key, kind: people.contains(key) ? ChatKind.person : ChatKind.agent);
 }
 
+/// The name shown for any id in a header or a hint: a person by name, a group by its label
+/// ("person:kostis" is "Kostis", "dept:dev" is "Dev"), an agent by its id.
+String nameOf(String id, Me me, AgentDirectory dir) {
+  if (id.isEmpty) return id;
+  if (id.contains(':')) return groupLabel(id);
+  return displayName(id, dir, kind: peopleIds(me, dir).contains(id) ? ChatKind.person : null);
+}
+
 /// The name a row or a message prefix shows for [id].
 String displayName(String id, AgentDirectory dir, {ChatKind? kind}) {
   if (id.startsWith(personPrefix) || kind == ChatKind.group) return groupLabel(id);
