@@ -12,6 +12,13 @@
 // Both run on the call's own text clock (milliseconds, advanced by a timer), never the wall clock,
 // so they behave the same under test time.
 
+/// Claude's line as the screen shows it: the voice model's expressive tags ("[happy]", "[laughs]")
+/// steer how the voice sounds and are never shown (Kostis, 12 Dec 2026).
+String withoutVoiceTags(String text) => text
+    .replaceAll(RegExp(r'\[[A-Za-z][A-Za-z -]{0,30}\][ \t]*'), '')
+    .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+    .trim();
+
 /// The words of [text], split on any whitespace.
 List<String> wordsOf(String text) {
   final t = text.trim();

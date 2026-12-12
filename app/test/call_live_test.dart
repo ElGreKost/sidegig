@@ -96,6 +96,16 @@ void main() {
     });
   });
 
+  group('voice tags', () {
+    test('Claude\'s lines never show the voice model\'s tags', () {
+      expect(withoutVoiceTags("[happy] Good to hear that, Kostis."), 'Good to hear that, Kostis.');
+      expect(withoutVoiceTags('[slow] Still here.'), 'Still here.');
+      expect(withoutVoiceTags('Sure, [laughs] here it is [whispers softly] now'), 'Sure, here it is now');
+      expect(withoutVoiceTags('See row [1] and [2]'), 'See row [1] and [2]');
+      expect(withoutVoiceTags('[sighs]'), '');
+    });
+  });
+
   group('speech pace', () {
     test('words are reached in order, with pauses after a full stop', () {
       const p = SpeechPace();

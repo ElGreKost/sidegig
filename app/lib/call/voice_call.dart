@@ -347,7 +347,7 @@ class VoiceCallController extends ChangeNotifier {
   }
 
   void _caption(bool claude, String text, bool isFinal) {
-    final t = text.trim();
+    final t = claude ? withoutVoiceTags(text) : text.trim();
     if (t.isEmpty) return;
     if (claude) _agentHeard = true;
     _set(() {
@@ -390,7 +390,7 @@ class VoiceCallController extends ChangeNotifier {
 
   /// Claude was interrupted: keep only what was said of its last reply.
   void _corrected(String text) {
-    final t = text.trim();
+    final t = withoutVoiceTags(text);
     if (t.isEmpty) return;
     for (final c in captions.reversed) {
       if (!c.fromClaude || c.table != null) continue;
